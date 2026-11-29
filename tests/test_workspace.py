@@ -22,6 +22,7 @@ SAFETY ARCHITECTURE:
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -491,10 +492,12 @@ class TestConfigInit(SafeTestCase):
             f = io.StringIO()
             with patch.object(ws, "CONFIG_DIR", config_dir), \
                  patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f):
+                 redirect_stderr(f):
                 ws.cmd_config(args)
 
-            self.assertIn("already exists", f.getvalue())
+            self.assertIn("Config ready", f.getvalue())
+            self.assertIn("exists ", f.getvalue())
+            self.assertEqual(json.loads(config_file.read_text()), {"machine": "existing"})
 
     def test_init_requires_config(self):
         with TemporaryDirectory() as tmpdir:
@@ -502,10 +505,11 @@ class TestConfigInit(SafeTestCase):
             args = MagicMock(dry_run=False)
 
             with patch.object(ws, "CONFIG_FILE", config_file), \
+                 redirect_stderr(io.StringIO()), \
                  self.assertRaises(SystemExit) as ctx:
                 ws.cmd_init(args)
 
-            self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(ctx.exception.code, ws.EXIT_CANNOT_RUN)
 
 
 class TestConfigClone(SafeTestCase):
@@ -535,11 +539,29 @@ class TestConfigClone(SafeTestCase):
             f = io.StringIO()
             with patch.object(ws, "CONFIG_DIR", config_dir), \
                  patch("subprocess.run", mock_run), \
-                 redirect_stdout(f):
+                 redirect_stderr(f), \
+                 self.assertRaises(SystemExit) as ctx:
                 ws.cmd_config(args)
 
+            self.assertEqual(ctx.exception.code, ws.EXIT_FAILED)
             mock_run.assert_not_called()
             self.assertIn("already exists", f.getvalue())
+
+    def test_config_clone_failure_exits_1(self):
+        with TemporaryDirectory() as tmpdir:
+            config_dir = Path(tmpdir) / "config"
+            args = MagicMock(config_action="clone", url="git@github.com:test/config.git")
+            mock_run = MagicMock(return_value=MagicMock(returncode=128, stderr="fatal: repo not found"))
+
+            f = io.StringIO()
+            with patch.object(ws, "CONFIG_DIR", config_dir), \
+                 patch("subprocess.run", mock_run), \
+                 redirect_stderr(f), \
+                 self.assertRaises(SystemExit) as ctx:
+                ws.cmd_config(args)
+
+            self.assertEqual(ctx.exception.code, ws.EXIT_FAILED)
+            self.assertIn("repo not found", f.getvalue())
 
 
 class TestConfigDownload(SafeTestCase):
@@ -572,10 +594,26 @@ class TestConfigDownload(SafeTestCase):
             f = io.StringIO()
             with patch.object(ws, "CONFIG_DIR", config_dir), \
                  patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f):
+                 redirect_stderr(f), \
+                 self.assertRaises(SystemExit) as ctx:
                 ws.cmd_config(args)
 
+            self.assertEqual(ctx.exception.code, ws.EXIT_FAILED)
             self.assertIn("already exists", f.getvalue())
+
+    def test_config_download_failure_exits_1(self):
+        with TemporaryDirectory() as tmpdir:
+            config_dir = Path(tmpdir) / "config"
+            args = MagicMock(config_action="download", url="https://example.com/config.json")
+
+            with patch.object(ws, "CONFIG_DIR", config_dir), \
+                 patch.object(ws, "CONFIG_FILE", config_dir / "config.json"), \
+                 patch.object(ws, "download_url", return_value=(False, "HTTP Error 404")), \
+                 redirect_stderr(io.StringIO()), \
+                 self.assertRaises(SystemExit) as ctx:
+                ws.cmd_config(args)
+
+            self.assertEqual(ctx.exception.code, ws.EXIT_FAILED)
 
 
 class TestStatus(SafeTestCase):
@@ -680,7 +718,7 @@ class TestPull(SafeTestCase):
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
                  patch("subprocess.run", mock_run), \
-                 redirect_stdout(f), \
+                 redirect_stderr(f), \
                  self.assertRaises(SystemExit) as ctx:
                 ws.cmd_pull(args)
 
@@ -697,7 +735,7 @@ class TestPull(SafeTestCase):
             # Output mentions the error
             output = f.getvalue()
             self.assertIn("CONFLICT", output)
-            self.assertIn("1 errors", output)
+            self.assertIn("1 failed", output)
 
     def test_pull_skips_missing_repos(self):
         with TemporaryDirectory() as tmpdir:
@@ -741,7 +779,7 @@ class TestValidate(SafeTestCase):
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f):
+                 redirect_stderr(f):
                 ws.cmd_validate(args)
 
             self.assertIn("in sync", f.getvalue())
@@ -757,7 +795,7 @@ class TestValidate(SafeTestCase):
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f), \
+                 redirect_stderr(f), \
                  self.assertRaises(SystemExit) as ctx:
                 ws.cmd_validate(args)
 
@@ -780,7 +818,7 @@ class TestValidate(SafeTestCase):
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f):
+                 redirect_stderr(f):
                 ws.cmd_validate(args)
 
             output = f.getvalue()
@@ -802,7 +840,7 @@ class TestValidate(SafeTestCase):
             # Should NOT raise SystemExit — warnings only
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f):
+                 redirect_stderr(f):
                 ws.cmd_validate(args)
 
             # If we got here without SystemExit, exit code is 0
@@ -817,12 +855,12 @@ class TestErrorHandling(SafeTestCase):
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f), \
+                 redirect_stderr(f), \
                  self.assertRaises(SystemExit) as ctx:
                 ws.load_config()
 
-            self.assertEqual(ctx.exception.code, 1)
-            self.assertIn("invalid JSON", f.getvalue())
+            self.assertEqual(ctx.exception.code, ws.EXIT_CANNOT_RUN)
+            self.assertIn("not valid JSON", f.getvalue())
 
     def test_load_config_fails_on_missing_repo_fields(self):
         with TemporaryDirectory() as tmpdir:
@@ -834,22 +872,22 @@ class TestErrorHandling(SafeTestCase):
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f), \
+                 redirect_stderr(f), \
                  self.assertRaises(SystemExit) as ctx:
                 ws.load_config()
 
-            self.assertEqual(ctx.exception.code, 1)
-            self.assertIn("missing 'url' or 'path'", f.getvalue())
+            self.assertEqual(ctx.exception.code, ws.EXIT_CANNOT_RUN)
+            self.assertIn("without a url or path", f.getvalue())
 
     def test_workspace_root_must_be_absolute(self):
         config = {"workspace_root": "relative/path"}
 
         f = io.StringIO()
-        with redirect_stdout(f), \
+        with redirect_stderr(f), \
              self.assertRaises(SystemExit) as ctx:
             ws.get_workspace_root(config)
 
-        self.assertEqual(ctx.exception.code, 1)
+        self.assertEqual(ctx.exception.code, ws.EXIT_CANNOT_RUN)
         self.assertIn("absolute path", f.getvalue())
 
     def test_pull_rejects_invalid_section(self):
@@ -860,12 +898,12 @@ class TestErrorHandling(SafeTestCase):
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
-                 redirect_stdout(f), \
+                 redirect_stderr(f), \
                  self.assertRaises(SystemExit) as ctx:
                 ws.cmd_pull(args)
 
-            self.assertEqual(ctx.exception.code, 1)
-            self.assertIn("unknown section", f.getvalue())
+            self.assertEqual(ctx.exception.code, ws.EXIT_CANNOT_RUN)
+            self.assertIn("Unknown section", f.getvalue())
 
 
 
@@ -961,6 +999,124 @@ class TestHelp(SafeTestCase):
         parser, _ = ws.build_parser()
         self.assertTrue(parser.parse_args(["init", "-n"]).dry_run)
         self.assertTrue(parser.parse_args(["init", "--dry-run"]).dry_run)
+
+
+
+class TestInitExitCodes(SafeTestCase):
+    def test_init_exits_1_when_a_clone_fails(self):
+        with TemporaryDirectory() as tmpdir:
+            config = make_config(tmpdir)
+            args = MagicMock(dry_run=False)
+            f = io.StringIO()
+            with patch_for_init(tmpdir, config), \
+                 patch("subprocess.run", return_value=MagicMock(returncode=128, stderr="fatal: nope")), \
+                 redirect_stderr(f), \
+                 self.assertRaises(SystemExit) as ctx:
+                ws.cmd_init(args)
+            self.assertEqual(ctx.exception.code, ws.EXIT_FAILED)
+            self.assertIn("4 repos failed to clone", f.getvalue())
+
+    def test_init_exits_0_when_clones_succeed(self):
+        with TemporaryDirectory() as tmpdir:
+            config = make_config(tmpdir)
+            args = MagicMock(dry_run=False)
+            with patch_for_init(tmpdir, config), \
+                 patch("subprocess.run", return_value=MagicMock(returncode=0)), \
+                 redirect_stderr(io.StringIO()):
+                ws.cmd_init(args)  # no SystemExit
+
+
+class TestMessages(SafeTestCase):
+    """Every refusal: right exit code, stderr only, and the shape output-patterns asks for.
+
+    One row per message a command can produce. A message missing from this
+    battery is a message nothing checks.
+    """
+
+    def run_cli(self, argv, config=None, config_dir_exists=False):
+        """Run main() against an isolated config dir; return (code, stdout, stderr)."""
+        with TemporaryDirectory() as tmpdir:
+            config_dir = Path(tmpdir) / "workspace"
+            if config is not None or config_dir_exists:
+                config_dir.mkdir()
+            if config is not None:
+                text = config if isinstance(config, str) else json.dumps(config)
+                (config_dir / "config.json").write_text(text)
+            out, err = io.StringIO(), io.StringIO()
+            code = 0
+            with patch.object(ws, "CONFIG_DIR", config_dir), \
+                 patch.object(ws, "CONFIG_FILE", config_dir / "config.json"), \
+                 redirect_stdout(out), redirect_stderr(err):
+                try:
+                    ws.main(argv)
+                except SystemExit as e:
+                    code = e.code
+            return code, out.getvalue(), err.getvalue()
+
+    def assert_shape(self, message, label):
+        self.assertTrue(message, f"{label}: printed nothing")
+        lines = message.rstrip("\n").splitlines()
+        self.assertFalse(lines[0].startswith(" "), f"{label}: heading is indented")
+        self.assertNotIn("`", message, f"{label}: backticks")
+        self.assertFalse(lines[0].startswith("workspace:"), f"{label}: tool-name prefix")
+        for i, line in enumerate(lines):
+            if line.endswith(":") and not line.startswith(" "):
+                self.assertLess(i + 1, len(lines), f"{label}: lead-in with no command")
+                self.assert_runs(lines[i + 1], label)
+
+    def assert_runs(self, line, label):
+        """Feed a command a message offers back through the tool's parser."""
+        self.assertTrue(line.startswith("  workspace "), f"{label}: command not indented: {line!r}")
+        argv = [re.sub(r"<[^>]+>", "x", word) for word in line.split()[1:]]
+        _, commands = ws.build_parser()
+        self.assertIn(argv[0], commands, f"{label}: offers unknown command {argv[0]}")
+        if "--help" in argv:
+            code, _, _ = self.run_cli(argv)
+            self.assertEqual(code, 0, f"{label}: {line.strip()} does not run")
+        else:
+            parser, _ = ws.build_parser()
+            parser.parse_args(argv)  # raises SystemExit(2) if the offered command is wrong
+
+    def test_refusals(self):
+        valid = {"workspace_root": "/tmp/nonexistent-workspace-for-tests"}
+        cases = [
+            # (label, argv, config, config_dir_exists, expected exit code)
+            ("status, no config", ["status"], None, False, ws.EXIT_CANNOT_RUN),
+            ("pull, no config", ["pull"], None, False, ws.EXIT_CANNOT_RUN),
+            ("validate, no config", ["validate"], None, False, ws.EXIT_CANNOT_RUN),
+            ("init, no config", ["init"], None, False, ws.EXIT_CANNOT_RUN),
+            ("config show, no config", ["config", "show"], None, False, ws.EXIT_CANNOT_RUN),
+            ("config edit, no config", ["config", "edit"], None, False, ws.EXIT_CANNOT_RUN),
+            ("invalid JSON", ["status"], "{bad", False, ws.EXIT_CANNOT_RUN),
+            ("repo without url", ["status"], {"code": {"repos": [{"path": "code/x/y"}]}}, False, ws.EXIT_CANNOT_RUN),
+            ("relative workspace_root", ["status"], {"workspace_root": "relative"}, False, ws.EXIT_CANNOT_RUN),
+            ("unknown section", ["pull", "nope"], valid, False, ws.EXIT_CANNOT_RUN),
+            ("unknown command", ["bogus"], None, False, ws.EXIT_CANNOT_RUN),
+            ("unknown flag", ["init", "--bogus"], None, False, ws.EXIT_CANNOT_RUN),
+            ("clone without url", ["config", "clone"], None, False, ws.EXIT_CANNOT_RUN),
+            ("download without url", ["config", "download"], None, False, ws.EXIT_CANNOT_RUN),
+            ("clone over existing", ["config", "clone", "git@x:y.git"], None, True, ws.EXIT_FAILED),
+            ("download over existing", ["config", "download", "https://x/c.json"], valid, False, ws.EXIT_FAILED),
+        ]
+        for label, argv, config, dir_exists, expected in cases:
+            with self.subTest(label):
+                code, out, err = self.run_cli(argv, config, dir_exists)
+                self.assertEqual(code, expected, f"{label}: exit code")
+                self.assertEqual(out, "", f"{label}: refusal leaked to stdout")
+                self.assert_shape(err, label)
+
+    def test_config_init_report_shape(self):
+        for label, config in (("fresh", None), ("re-run", {"machine": "m"})):
+            with self.subTest(label):
+                code, out, err = self.run_cli(["config", "init"], config)
+                self.assertEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith("Config ready\n"), err)
+                self.assert_shape(err, label)
+
+    def test_exit_codes_are_distinct(self):
+        codes = [ws.EXIT_OK, ws.EXIT_FAILED, ws.EXIT_CANNOT_RUN]
+        self.assertEqual(len(set(codes)), len(codes))
 
 
 if __name__ == "__main__":

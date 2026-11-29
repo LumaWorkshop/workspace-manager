@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -29,24 +30,73 @@ DEFAULT_WORKSPACE_ROOT = Path.home() / "Workspace"
 TOP_LEVEL_DIRS = ["code", "notebooks", "studio", "knowledge", "toolkits"]
 
 
-def load_config():
+# Exit codes: the one place an outcome becomes a number.
+# See docs/decisions/ADR-0001-exit-codes.md
+EXIT_OK = 0          # fine, including nothing to do
+EXIT_FAILED = 1      # ran, but something failed, was refused, or is out of sync
+EXIT_CANNOT_RUN = 2  # bad usage, or no usable config
+
+
+def say(text=""):
+    """Print a message about the run. Messages go to stderr; data goes to stdout."""
+    print(text, file=sys.stderr)
+
+
+def count(n, noun):
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def refuse(heading, detail=(), lead=None, command=None, code=EXIT_FAILED):
+    """Print a refusal as heading, indented detail, then a command or condition, and exit."""
+    say(heading)
+    for line in detail:
+        say(f"  {line}")
+    if lead:
+        say()
+        if command:
+            say(f"{lead}:")
+            say(f"  {command}")
+        else:
+            say(lead)
+    sys.exit(code)
+
+
+def require_config():
     if not CONFIG_FILE.exists():
-        print(f"Error: {CONFIG_FILE} not found.")
-        print(f"Run 'workspace config init' to set up config first.")
-        sys.exit(1)
+        refuse(
+            "No config found",
+            [f"missing {CONFIG_FILE}"],
+            "Create one from the example with",
+            "workspace config init",
+            code=EXIT_CANNOT_RUN,
+        )
+
+
+def load_config():
+    require_config()
     try:
         with open(CONFIG_FILE) as f:
             config = json.load(f)
     except json.JSONDecodeError as e:
-        print(f"Error: invalid JSON in {CONFIG_FILE}: {e}")
-        sys.exit(1)
+        refuse(
+            "Config is not valid JSON",
+            [f"{CONFIG_FILE}: {e}"],
+            "Fix it with",
+            "workspace config edit",
+            code=EXIT_CANNOT_RUN,
+        )
 
     # Validate repo entries have required fields
     for section in ["code", "notebooks", "knowledge", "toolkits"]:
         for i, repo in enumerate(config.get(section, {}).get("repos", [])):
             if "url" not in repo or "path" not in repo:
-                print(f"Error: {section}.repos[{i}] missing 'url' or 'path' in config.")
-                sys.exit(1)
+                refuse(
+                    "Config has a repo without a url or path",
+                    [f"{section}.repos[{i}] in {CONFIG_FILE}"],
+                    "Fix it with",
+                    "workspace config edit",
+                    code=EXIT_CANNOT_RUN,
+                )
 
     return config
 
@@ -55,8 +105,13 @@ def get_workspace_root(config):
     root = config.get("workspace_root", "~/Workspace")
     expanded = Path(root).expanduser()
     if not expanded.is_absolute():
-        print(f"Error: workspace_root must be an absolute path, got: {root}")
-        sys.exit(1)
+        refuse(
+            "workspace_root must be an absolute path",
+            [f"got {root}"],
+            "Fix it with",
+            "workspace config edit",
+            code=EXIT_CANNOT_RUN,
+        )
     return expanded
 
 
@@ -96,34 +151,26 @@ def download_url(url, dest):
 
 def cmd_init(args):
     """Initialize the workspace: create directory tree and clone repos. Requires config to exist."""
-    if not CONFIG_FILE.exists():
-        print(f"Error: no config found at {CONFIG_FILE}")
-        print(f"Set up config first:")
-        print(f"  workspace config init                          # copy from example template")
-        print(f"  workspace config clone <git-url>               # clone a private config repo")
-        print(f"  workspace config download <url>                # download a config file")
-        sys.exit(1)
-
     config = load_config()
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
     skip_dirs = set(machine_config.get("skip", []))
 
     # Step 1: Create top-level directories
-    print(f"Workspace root: {workspace_root}")
+    say(f"Workspace root: {workspace_root}")
     for d in TOP_LEVEL_DIRS:
         if d in skip_dirs:
-            print(f"  Skipping {d}/ (machine config)")
+            say(f"  Skipping {d}/ (machine config)")
             continue
         dir_path = workspace_root / d
         if dir_path.exists():
-            print(f"  {d}/ exists")
+            say(f"  {d}/ exists")
         else:
             if args.dry_run:
-                print(f"  [dry-run] Would create {d}/")
+                say(f"  [dry-run] Would create {d}/")
             else:
                 dir_path.mkdir(parents=True, exist_ok=True)
-                print(f"  Created {d}/")
+                say(f"  Created {d}/")
 
     # Step 2: Create org directories under code/
     if "code" not in skip_dirs:
@@ -131,17 +178,17 @@ def cmd_init(args):
         code_orgs_filter = machine_config.get("code_orgs")
         for org in orgs:
             if code_orgs_filter and org not in code_orgs_filter:
-                print(f"  Skipping code/{org}/ (machine config)")
+                say(f"  Skipping code/{org}/ (machine config)")
                 continue
             org_path = workspace_root / "code" / org
             if org_path.exists():
-                print(f"  code/{org}/ exists")
+                say(f"  code/{org}/ exists")
             else:
                 if args.dry_run:
-                    print(f"  [dry-run] Would create code/{org}/")
+                    say(f"  [dry-run] Would create code/{org}/")
                 else:
                     org_path.mkdir(parents=True, exist_ok=True)
-                    print(f"  Created code/{org}/")
+                    say(f"  Created code/{org}/")
 
     # Step 3: Create studio category directories
     if "studio" not in skip_dirs:
@@ -149,41 +196,45 @@ def cmd_init(args):
         for cat in categories:
             cat_path = workspace_root / "studio" / cat
             if cat_path.exists():
-                print(f"  studio/{cat}/ exists")
+                say(f"  studio/{cat}/ exists")
             else:
                 if args.dry_run:
-                    print(f"  [dry-run] Would create studio/{cat}/")
+                    say(f"  [dry-run] Would create studio/{cat}/")
                 else:
                     cat_path.mkdir(parents=True, exist_ok=True)
-                    print(f"  Created studio/{cat}/")
+                    say(f"  Created studio/{cat}/")
 
     # Step 4: Create dotfiles symlink
     dotfiles_target_str = config.get("dotfiles", "~/.local/share/chezmoi")
     dotfiles_target = Path(dotfiles_target_str).expanduser()
     dotfiles_link = workspace_root / "dotfiles"
     if dotfiles_link.exists() or dotfiles_link.is_symlink():
-        print(f"  dotfiles symlink exists")
+        say(f"  dotfiles symlink exists")
     elif dotfiles_target.exists():
         if args.dry_run:
-            print(f"  [dry-run] Would symlink dotfiles -> {dotfiles_target}")
+            say(f"  [dry-run] Would symlink dotfiles -> {dotfiles_target}")
         else:
             dotfiles_link.symlink_to(dotfiles_target)
-            print(f"  Symlinked dotfiles -> {dotfiles_target}")
+            say(f"  Symlinked dotfiles -> {dotfiles_target}")
     else:
-        print(f"  Skipping dotfiles symlink ({dotfiles_target} not found)")
+        say(f"  Skipping dotfiles symlink ({dotfiles_target} not found)")
 
     # Step 5: Clone repos
     if not args.dry_run:
-        print()
-    clone_repos(config, workspace_root, skip_dirs, machine_config, args.dry_run)
+        say()
+    failed = clone_repos(config, workspace_root, skip_dirs, machine_config, args.dry_run)
 
-    print()
-    print("Done.")
+    say()
+    if failed:
+        say(f"Done, but {count(failed, 'repo')} failed to clone.")
+        sys.exit(EXIT_FAILED)
+    say("Done.")
 
 
 def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
-    """Clone all repos defined in config."""
+    """Clone all repos defined in config. Returns how many clones failed."""
     code_orgs_filter = machine_config.get("code_orgs")
+    failed = 0
 
     # studio is excluded — large binary assets use Git LFS/cloud storage, not git clone
     sections = ["code", "notebooks", "knowledge", "toolkits"]
@@ -205,13 +256,13 @@ def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
 
             full_path = workspace_root / rel_path
             if full_path.exists():
-                print(f"  {rel_path} exists")
+                say(f"  {rel_path} exists")
                 continue
 
             if dry_run:
-                print(f"  [dry-run] Would clone {url} -> {rel_path}")
+                say(f"  [dry-run] Would clone {url} -> {rel_path}")
             else:
-                print(f"  Cloning {url} -> {rel_path}...")
+                say(f"  Cloning {url} -> {rel_path}...")
                 full_path.parent.mkdir(parents=True, exist_ok=True)
                 result = subprocess.run(
                     ["git", "clone", url, str(full_path)],
@@ -219,92 +270,99 @@ def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
                     text=True,
                 )
                 if result.returncode != 0:
-                    print(f"    Error: {result.stderr.strip()}")
+                    say(f"    Error: {result.stderr.strip()}")
+                    failed += 1
                 else:
-                    print(f"    Cloned.")
+                    say(f"    Cloned.")
+
+    return failed
 
 
 def cmd_config(args):
     """Manage the workspace config file."""
     if args.config_action == "init":
         if CONFIG_FILE.exists():
-            print(f"Config already exists at {CONFIG_FILE}")
-            return
-        if CONFIG_EXAMPLE.is_file():
+            state = "exists "
+        elif CONFIG_EXAMPLE.is_file():
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             CONFIG_FILE.write_text(CONFIG_EXAMPLE.read_text())
-            print(f"Created {CONFIG_FILE} from example template.")
-            print(f"Edit it with your repos and machine name:")
-            print(f"  workspace config edit")
+            state = "created"
         else:
-            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            print(f"No example template found.")
-            print(f"Add a config.json to {CONFIG_DIR} manually.")
+            refuse(
+                "The example config is missing from this install",
+                [str(CONFIG_EXAMPLE)],
+                "Reinstall with",
+                "uv tool install --reinstall workspace-manager",
+                code=EXIT_CANNOT_RUN,
+            )
+        say("Config ready")
+        say(f"  {state}  {CONFIG_FILE}")
+        say()
+        say("Add your repos and machine name with:")
+        say("  workspace config edit")
     elif args.config_action == "show":
-        if not CONFIG_FILE.exists():
-            print(f"No config found. Run 'workspace config init' to set up.")
-            return
-        with open(CONFIG_FILE) as f:
-            print(f.read())
+        require_config()
+        print(CONFIG_FILE.read_text())
     elif args.config_action == "edit":
+        require_config()
         editor = os.environ.get("EDITOR", "vim")
-        if not CONFIG_FILE.exists():
-            print(f"No config found. Run 'workspace config init' to set up.")
-            return
         subprocess.run([editor, str(CONFIG_FILE)])
     elif args.config_action == "path":
         print(CONFIG_DIR)
     elif args.config_action == "clone":
         if not args.url:
-            print("Error: provide a repo URL.")
-            print("  workspace config clone <url>")
-            return
+            refuse(
+                "clone needs a repo URL",
+                lead="Clone one with",
+                command="workspace config clone <url>",
+                code=EXIT_CANNOT_RUN,
+            )
         if CONFIG_DIR.exists():
-            print(f"Config directory already exists at {CONFIG_DIR}")
-            print(f"Remove it first if you want to re-clone.")
-            return
-        print(f"Cloning config repo...")
+            refuse(
+                "Config directory already exists",
+                [str(CONFIG_DIR)],
+                "To clone a different config, move this directory aside first.",
+            )
+        say(f"Cloning config repo...")
         result = subprocess.run(
             ["git", "clone", args.url, str(CONFIG_DIR)],
             capture_output=True,
             text=True,
         )
         if result.returncode != 0:
-            print(f"Error: {result.stderr.strip()}")
-        else:
-            print(f"Cloned to {CONFIG_DIR}")
+            refuse("Could not clone config repo", result.stderr.strip().splitlines())
+        say(f"Cloned to {CONFIG_DIR}")
     elif args.config_action == "download":
         if not args.url:
-            print("Error: provide a URL to a config.json file.")
-            print("  workspace config download <url>")
-            return
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            refuse(
+                "download needs a URL",
+                lead="Download one with",
+                command="workspace config download <url>",
+                code=EXIT_CANNOT_RUN,
+            )
         if CONFIG_FILE.exists():
-            print(f"Config already exists at {CONFIG_FILE}")
-            print(f"Remove it first if you want to re-download.")
-            return
-        print(f"Downloading config...")
+            refuse(
+                "Config already exists",
+                [str(CONFIG_FILE)],
+                "To download a different one, move this file aside first.",
+            )
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        say(f"Downloading config...")
         ok, err = download_url(args.url, CONFIG_FILE)
         if not ok:
-            print(f"Error: {err}")
-        else:
-            # Validate it's valid JSON
-            try:
-                with open(CONFIG_FILE) as f:
-                    json.load(f)
-                print(f"Downloaded to {CONFIG_FILE}")
-            except json.JSONDecodeError as e:
-                CONFIG_FILE.unlink()
-                print(f"Error: downloaded file is not valid JSON: {e}")
-                sys.exit(1)
+            refuse("Could not download config", [f"{args.url}: {err}"])
+        # Validate it's valid JSON
+        try:
+            with open(CONFIG_FILE) as f:
+                json.load(f)
+        except json.JSONDecodeError as e:
+            CONFIG_FILE.unlink()
+            refuse("Downloaded file is not valid JSON", [f"{args.url}: {e}"])
+        say(f"Downloaded to {CONFIG_FILE}")
 
 
 def cmd_pull(args):
     """Pull latest changes for all repos in the workspace."""
-    if not CONFIG_FILE.exists():
-        print("No config found. Run 'workspace config init' to set up.")
-        return
-
     config = load_config()
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
@@ -315,9 +373,13 @@ def cmd_pull(args):
     sections = ["code", "notebooks", "knowledge", "toolkits"]
 
     if section_filter and section_filter not in sections:
-        print(f"Error: unknown section '{section_filter}'.")
-        print(f"Valid sections: {', '.join(sections)}")
-        sys.exit(1)
+        refuse(
+            f"Unknown section {section_filter}",
+            [f"pull takes one of {', '.join(sections)}"],
+            "See usage with",
+            "workspace pull --help",
+            code=EXIT_CANNOT_RUN,
+        )
 
     pulled = 0
     errors = 0
@@ -336,43 +398,33 @@ def cmd_pull(args):
             if not (full_path / ".git").exists():
                 continue
 
-            print(f"  Pulling {rel_path}...")
+            say(f"  Pulling {rel_path}...")
             result = subprocess.run(
                 ["git", "-C", str(full_path), "pull"],
                 capture_output=True,
                 text=True,
             )
             if result.returncode != 0:
-                print(f"    Error: {result.stderr.strip()}")
+                say(f"    Error: {result.stderr.strip()}")
                 errors += 1
             else:
                 output = result.stdout.strip()
                 if output == "Already up to date.":
-                    print(f"    Up to date.")
+                    say(f"    Up to date.")
                 else:
-                    print(f"    Updated.")
+                    say(f"    Updated.")
                 pulled += 1
 
-    print()
-    print(f"Pulled {pulled} repos." + (f" {errors} errors." if errors else ""))
+    say()
+    say(f"Pulled {count(pulled, 'repo')}" + (f", {errors} failed." if errors else "."))
 
     if errors:
-        sys.exit(1)
+        sys.exit(EXIT_FAILED)
 
 
 def cmd_validate(args):
     """Validate config and check workspace tree against config."""
-    if not CONFIG_FILE.exists():
-        print("No config found. Run 'workspace config init' to set up.")
-        sys.exit(1)
-
-    # Config validation
-    try:
-        config = load_config()
-    except (json.JSONDecodeError, Exception) as e:
-        print(f"Error: invalid config.json: {e}")
-        sys.exit(1)
-
+    config = load_config()
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
     skip_dirs = set(machine_config.get("skip", []))
@@ -446,26 +498,22 @@ def cmd_validate(args):
 
     # Report
     if errors:
-        print("Errors:")
+        say("Errors:")
         for e in errors:
-            print(f"  {e}")
+            say(f"  {e}")
     if warnings:
-        print("Warnings:")
+        say("Warnings:")
         for w in warnings:
-            print(f"  {w}")
+            say(f"  {w}")
     if not errors and not warnings:
-        print("Workspace is in sync with config.")
+        say("Workspace is in sync with config.")
 
     if errors:
-        sys.exit(1)
+        sys.exit(EXIT_FAILED)
 
 
 def cmd_status(args):
     """Show workspace status: what exists, what's missing."""
-    if not CONFIG_FILE.exists():
-        print("No config found. Run 'workspace config init' to set up.")
-        return
-
     config = load_config()
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
@@ -563,7 +611,7 @@ NOTES
   Cloning needs a network.
 
 EXIT CODES
-  0 fine   1 no config, or the config is invalid   2 bad usage
+  0 fine   1 a clone failed   2 bad usage, or no usable config
 """,
     "config": """\
 Manage the config — where your repos, orgs, and machines are defined.
@@ -593,11 +641,12 @@ NOTES
   Config lives in ~/.config/workspace, or $XDG_CONFIG_HOME/workspace if set.
   The machine name comes from .env in that directory, then $WORKSPACE_MACHINE,
   then "machine" in config.json.
-  init, clone, and download refuse if a config is already there.
+  clone and download refuse if a config is already there; init leaves it alone.
   clone and download need a network.
 
 EXIT CODES
-  0 fine   1 the downloaded file is not valid JSON   2 bad usage
+  0 fine   1 a clone or download failed, or a config is in the way
+  2 bad usage, or no config to show or edit
 """,
     "status": """\
 Show what exists in the workspace and what is missing.
@@ -616,7 +665,7 @@ NOTES
     workspace validate
 
 EXIT CODES
-  0 fine   1 the config is invalid   2 bad usage
+  0 fine   2 bad usage, or no usable config
 """,
     "pull": """\
 Pull the latest changes in every cloned repo.
@@ -639,7 +688,7 @@ NOTES
   Needs a network.
 
 EXIT CODES
-  0 fine   1 a pull failed, or the section or config is invalid   2 bad usage
+  0 fine   1 a pull failed   2 bad usage, or no usable config
 """,
     "validate": """\
 Check the config, and that the workspace tree matches it.
@@ -659,7 +708,7 @@ NOTES
   Works offline.
 
 EXIT CODES
-  0 in sync, or warnings only   1 errors found, or no valid config   2 bad usage
+  0 in sync, or warnings only   1 out of sync   2 bad usage, or no usable config
 """,
     "help": """\
 Show help for workspace or one of its commands.
@@ -699,6 +748,17 @@ class HelpParser(argparse.ArgumentParser):
 
     def format_help(self):
         return self.help_text if self.help_text is not None else super().format_help()
+
+    def error(self, message):
+        """Answer a parse error in the tool's own voice, not argparse's."""
+        unknown = re.match(r"argument <command>: invalid choice: '([^']*)'", message)
+        heading = f"Unknown command {unknown.group(1)}" if unknown else message[:1].upper() + message[1:]
+        refuse(
+            heading,
+            lead="See usage with",
+            command=f"{self.prog} --help",
+            code=EXIT_CANNOT_RUN,
+        )
 
 
 def get_version():
