@@ -315,6 +315,21 @@ def ensure_external(repo, full_path, dry_run=False):
     return done, True
 
 
+def restore_push(full_path):
+    """Re-enable push to origin for a repo leaving external-code/, if it was disabled there."""
+    if git_output(full_path, "remote", "get-url", "--push", "origin") != PUSH_DISABLED:
+        return [], True
+    result = subprocess.run(
+        ["git", "-C", str(full_path), "config", "--unset-all", "remote.origin.pushurl"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        say(f"    Error: {result.stderr.strip()}")
+        return [], False
+    return ["push to origin enabled"], True
+
+
 def get_workspace_root(config):
     root = config.get("workspace_root", "~/Workspace")
     expanded = Path(root).expanduser()
@@ -1053,11 +1068,18 @@ def cmd_move(args):
 
     remotes_ok = True
     for move in config_moves:
-        if move["section_to"] == "external-code" and (workspace_root / move["path_to"]).exists():
+        moved = workspace_root / move["path_to"]
+        if not moved.exists():
+            continue
+        if move["section_to"] == "external-code":
             repo = next(r for _, r in configured_repos(new_config) if r["path"] == move["path_to"])
-            changes, ok = ensure_external(repo, workspace_root / move["path_to"])
-            record["remotes"] += [f"{move['path_to']}: {what}" for what in changes]
-            remotes_ok = remotes_ok and ok
+            changes, ok = ensure_external(repo, moved)
+        elif move["section_from"] == "external-code":
+            changes, ok = restore_push(moved)
+        else:
+            continue
+        record["remotes"] += [f"{move['path_to']}: {what}" for what in changes]
+        remotes_ok = remotes_ok and ok
 
     logged = True
     try:
@@ -1085,7 +1107,7 @@ def cmd_move(args):
         say(f"  note      {OTHER_TOOLS_NOTE}")
         say()
         say("Undo it with:")
-        say(f"  workspace move {dest_rel} {source_rel}")
+        say(f"  workspace move {dest_rel} {source_rel}" + (" --force" if findings else ""))
     if not (logged and remotes_ok):
         sys.exit(EXIT_FAILED)
 
@@ -1554,8 +1576,8 @@ NOTES
   environment, an .envrc, git worktrees, symlinks pointing in, or files that
   contain the path. --force moves it anyway. Other tools, such as editors and
   AI agents, may remember the path too; that never causes a refusal.
-  Moves config entries for repos inside the folder, and sets the remotes of
-  repos that end up in external-code/.
+  Moves config entries for repos inside the folder. Repos that end up in
+  external-code/ get remotes for their mode; repos leaving it can push again.
   Logs every move in ~/.local/state/workspace-manager/moves.jsonl. To undo a
   move, move it back.
 

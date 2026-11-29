@@ -1852,6 +1852,22 @@ class TestMove(ConfigFileTestCase):
         self.assertEqual(self.log()[0]["config"], [{"path_from": "code/third-party/lib", "path_to": "external-code/lib",
                                                     "section_from": "code", "section_to": "external-code"}])
 
+    def test_moving_out_of_external_code_restores_push(self):
+        self.write({"machine": "m", "workspace_root": str(self.root), "external-code": {"repos": [
+            {"url": "u", "path": "external-code/lib", "mode": "read"}]}})
+        self.make("external-code/lib")
+        path = str(self.root / "code/personal/lib")
+        git = FakeGit({path: {"origin": {"fetch": "u", "push": ws.PUSH_DISABLED}}})
+        with patch("subprocess.run", side_effect=git), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            ws.main(["move", "external-code/lib", "code/personal/lib"])
+        self.assertIsNone(git.remotes[path]["origin"]["push"])
+        self.assertEqual(self.log()[0]["remotes"], ["code/personal/lib: push to origin enabled"])
+
+    def test_undo_command_includes_force_when_there_were_findings(self):
+        self.make("code/personal/app", [(".venv/pyvenv.cfg", "")])
+        _, _, err = self.run_cli(["move", "code/personal/app", "code/personal/b", "--force"])
+        self.assertIn("  workspace move code/personal/b code/personal/app --force\n", err)
+
     def test_moving_out_of_external_code_drops_mode_and_upstream(self):
         self.write({"machine": "m", "workspace_root": str(self.root), "external-code": {"repos": [
             {"url": "u", "upstream": "t", "path": "external-code/lib", "mode": "contrib"}]}})
