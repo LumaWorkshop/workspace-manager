@@ -12,8 +12,8 @@ SAFETY ARCHITECTURE:
   3. CONFIG_DIR, CONFIG_FILE, and ENV_FILE are redirected to an empty temp
      directory, so no test can read or write the user's real config
      (~/.config/workspace). Tests that need config patch these themselves.
-  4. Individual tests that call cmd_init must ALSO patch PROJECT_ROOT,
-     CONFIG_DIR, and CONFIG_FILE to point inside a temp directory
+  4. Individual tests that call cmd_init must ALSO patch CONFIG_DIR and
+     CONFIG_FILE to point inside a temp directory
 
   These guards are removed in tearDownModule(). If a test needs real
   subprocess.run (it shouldn't), it must explicitly opt in.
@@ -151,8 +151,7 @@ def setup_config(tmpdir, config):
 def patch_for_init(tmpdir, config):
     """Return a context manager that patches module globals for cmd_init tests.
 
-    Patches PROJECT_ROOT, CONFIG_DIR, and CONFIG_FILE to point inside the
-    temp directory. Global guards (setUpModule) handle shutil.move and
+    Patches CONFIG_DIR and CONFIG_FILE to point inside the temp directory. Global guards (setUpModule) handle shutil.move and
     subprocess.run safety.
     """
     workspace_root = Path(tmpdir)
@@ -164,13 +163,9 @@ def patch_for_init(tmpdir, config):
             self.patches = [
                 patch.object(ws, "CONFIG_DIR", config_dir),
                 patch.object(ws, "CONFIG_FILE", config_file),
-                patch.object(ws, "PROJECT_ROOT", workspace_root / "code/lumaworkshop/workspace-manager"),
             ]
             for p in self.patches:
                 p.__enter__()
-            # Pre-create the expected repo path so it doesn't try to move
-            repo_dir = workspace_root / "code" / "lumaworkshop" / "workspace-manager"
-            repo_dir.mkdir(parents=True, exist_ok=True)
             return self
 
         def __exit__(self, *args):
@@ -446,7 +441,7 @@ class TestDryRun(SafeTestCase):
                 ws.cmd_init(args)
 
             existing = set(p.name for p in workspace_root.iterdir())
-            self.assertEqual(existing, {"code", "config"})
+            self.assertEqual(existing, {"config"})
 
 
 class TestConfigInit(SafeTestCase):

@@ -3,16 +3,12 @@
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import urllib.request
 import urllib.error
 from importlib import resources
 from pathlib import Path
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-
 
 def default_config_dir():
     """Config lives in $XDG_CONFIG_HOME/workspace, falling back to ~/.config/workspace."""
@@ -27,7 +23,6 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 ENV_FILE = CONFIG_DIR / ".env"
 CONFIG_EXAMPLE = resources.files("workspace") / "config.example.json"
 DEFAULT_WORKSPACE_ROOT = Path.home() / "Workspace"
-EXPECTED_REPO_PATH = "code/lumaworkshop/workspace-manager"
 
 # Top-level directories that are always created (unless skipped by machine config)
 TOP_LEVEL_DIRS = ["code", "notebooks", "studio", "knowledge", "toolkits"]
@@ -100,8 +95,6 @@ def download_url(url, dest):
 
 def cmd_init(args):
     """Initialize the workspace: create directory tree and clone repos. Requires config to exist."""
-    global PROJECT_ROOT
-
     if not CONFIG_FILE.exists():
         print(f"Error: no config found at {CONFIG_FILE}")
         print(f"Set up config first:")
@@ -115,22 +108,7 @@ def cmd_init(args):
     machine_config = get_machine_config(config)
     skip_dirs = set(machine_config.get("skip", []))
 
-    # Step 1: Move this repo to the right place if needed
-    expected_path = workspace_root / EXPECTED_REPO_PATH
-    if PROJECT_ROOT != expected_path:
-        print(f"This repo is at: {PROJECT_ROOT}")
-        print(f"Expected:        {expected_path}")
-        if args.dry_run:
-            print(f"  [dry-run] Would move repo to {expected_path}")
-        else:
-            print(f"  Moving repo to {expected_path}...")
-            expected_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(PROJECT_ROOT), str(expected_path))
-            print(f"  Moved.")
-            # Update paths to new location so the rest of init continues
-            PROJECT_ROOT = expected_path
-
-    # Step 2: Create top-level directories
+    # Step 1: Create top-level directories
     print(f"Workspace root: {workspace_root}")
     for d in TOP_LEVEL_DIRS:
         if d in skip_dirs:
@@ -146,7 +124,7 @@ def cmd_init(args):
                 dir_path.mkdir(parents=True, exist_ok=True)
                 print(f"  Created {d}/")
 
-    # Step 3: Create org directories under code/
+    # Step 2: Create org directories under code/
     if "code" not in skip_dirs:
         orgs = config.get("code", {}).get("orgs", [])
         code_orgs_filter = machine_config.get("code_orgs")
@@ -164,7 +142,7 @@ def cmd_init(args):
                     org_path.mkdir(parents=True, exist_ok=True)
                     print(f"  Created code/{org}/")
 
-    # Step 4: Create studio category directories
+    # Step 3: Create studio category directories
     if "studio" not in skip_dirs:
         categories = config.get("studio", {}).get("categories", [])
         for cat in categories:
@@ -178,7 +156,7 @@ def cmd_init(args):
                     cat_path.mkdir(parents=True, exist_ok=True)
                     print(f"  Created studio/{cat}/")
 
-    # Step 5: Create dotfiles symlink
+    # Step 4: Create dotfiles symlink
     dotfiles_target_str = config.get("dotfiles", "~/.local/share/chezmoi")
     dotfiles_target = Path(dotfiles_target_str).expanduser()
     dotfiles_link = workspace_root / "dotfiles"
@@ -193,22 +171,7 @@ def cmd_init(args):
     else:
         print(f"  Skipping dotfiles symlink ({dotfiles_target} not found)")
 
-    # Step 6: Symlink workspace command to PATH
-    bin_link_path = config.get("bin_link")
-    if bin_link_path:
-        bin_link = Path(bin_link_path).expanduser()
-        bin_target = Path(sys.argv[0]).resolve()
-        if bin_link.exists() or bin_link.is_symlink():
-            print(f"  workspace command symlink exists")
-        else:
-            if args.dry_run:
-                print(f"  [dry-run] Would symlink {bin_link} -> {bin_target}")
-            else:
-                bin_link.parent.mkdir(parents=True, exist_ok=True)
-                bin_link.symlink_to(bin_target)
-                print(f"  Symlinked {bin_link} -> {bin_target}")
-
-    # Step 7: Clone repos
+    # Step 5: Clone repos
     if not args.dry_run:
         print()
     clone_repos(config, workspace_root, skip_dirs, machine_config, args.dry_run)
@@ -466,17 +429,6 @@ def cmd_validate(args):
             warnings.append(f"Stale symlink: dotfiles -> {actual} (config says {dotfiles_target})")
     elif not dotfiles_link.exists():
         errors.append(f"Missing dotfiles symlink")
-
-    bin_link_path = config.get("bin_link")
-    if bin_link_path:
-        bin_link = Path(bin_link_path).expanduser()
-        bin_target = Path(sys.argv[0]).resolve()
-        if bin_link.is_symlink():
-            actual = Path(os.readlink(str(bin_link)))
-            if actual != bin_target:
-                warnings.append(f"Stale symlink: {bin_link} -> {actual} (expected {bin_target})")
-        elif not bin_link.exists():
-            errors.append(f"Missing bin_link symlink: {bin_link}")
 
     # Check for extra directories not in config (warnings only)
     for d in TOP_LEVEL_DIRS:
