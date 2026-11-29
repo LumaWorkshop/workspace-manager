@@ -19,6 +19,7 @@ SAFETY ARCHITECTURE:
   subprocess.run (it shouldn't), it must explicitly opt in.
 """
 
+import argparse
 import io
 import json
 import os
@@ -92,6 +93,11 @@ def tearDownModule():
         p.stop()
     _global_patches.clear()
     _guard_config_dir.cleanup()
+
+
+def config_args(action, target=None, path=None, mode=None, upstream=None):
+    """Arguments for cmd_config, as argparse would build them."""
+    return argparse.Namespace(config_action=action, target=target, path=path, mode=mode, upstream=upstream)
 
 
 def make_config(tmpdir, **overrides):
@@ -454,7 +460,7 @@ class TestConfigInit(SafeTestCase):
             example_file = templates_dir / "config.example.json"
             example_file.write_text('{"machine": "example"}')
 
-            args = MagicMock(config_action="init", url=None)
+            args = config_args("init", None)
 
             with patch.object(ws, "CONFIG_DIR", config_dir), \
                  patch.object(ws, "CONFIG_FILE", config_dir / "config.json"), \
@@ -470,7 +476,7 @@ class TestConfigInit(SafeTestCase):
         """The example template ships inside the package and is valid JSON."""
         with TemporaryDirectory() as tmpdir:
             config_dir = Path(tmpdir) / "workspace"
-            args = MagicMock(config_action="init", url=None)
+            args = config_args("init", None)
 
             with patch.object(ws, "CONFIG_DIR", config_dir), \
                  patch.object(ws, "CONFIG_FILE", config_dir / "config.json"), \
@@ -487,7 +493,7 @@ class TestConfigInit(SafeTestCase):
             config_file = config_dir / "config.json"
             config_file.write_text('{"machine": "existing"}')
 
-            args = MagicMock(config_action="init", url=None)
+            args = config_args("init", None)
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_DIR", config_dir), \
@@ -516,7 +522,7 @@ class TestConfigClone(SafeTestCase):
     def test_config_clone_clones_repo(self):
         with TemporaryDirectory() as tmpdir:
             config_dir = Path(tmpdir) / "config"
-            args = MagicMock(config_action="clone", url="git@github.com:test/config.git")
+            args = config_args("clone", "git@github.com:test/config.git")
             mock_run = MagicMock(return_value=MagicMock(returncode=0))
 
             with patch.object(ws, "CONFIG_DIR", config_dir), \
@@ -533,7 +539,7 @@ class TestConfigClone(SafeTestCase):
         with TemporaryDirectory() as tmpdir:
             config_dir = Path(tmpdir) / "config"
             config_dir.mkdir()
-            args = MagicMock(config_action="clone", url="git@github.com:test/config.git")
+            args = config_args("clone", "git@github.com:test/config.git")
             mock_run = MagicMock()
 
             f = io.StringIO()
@@ -550,7 +556,7 @@ class TestConfigClone(SafeTestCase):
     def test_config_clone_failure_exits_1(self):
         with TemporaryDirectory() as tmpdir:
             config_dir = Path(tmpdir) / "config"
-            args = MagicMock(config_action="clone", url="git@github.com:test/config.git")
+            args = config_args("clone", "git@github.com:test/config.git")
             mock_run = MagicMock(return_value=MagicMock(returncode=128, stderr="fatal: repo not found"))
 
             f = io.StringIO()
@@ -569,7 +575,7 @@ class TestConfigDownload(SafeTestCase):
         with TemporaryDirectory() as tmpdir:
             config_dir = Path(tmpdir) / "config"
             config_file = config_dir / "config.json"
-            args = MagicMock(config_action="download", url="https://example.com/config.json")
+            args = config_args("download", "https://example.com/config.json")
 
             def fake_download(url, dest):
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -589,7 +595,7 @@ class TestConfigDownload(SafeTestCase):
             config_dir.mkdir()
             config_file = config_dir / "config.json"
             config_file.write_text("{}")
-            args = MagicMock(config_action="download", url="https://example.com/config.json")
+            args = config_args("download", "https://example.com/config.json")
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_DIR", config_dir), \
@@ -604,7 +610,7 @@ class TestConfigDownload(SafeTestCase):
     def test_config_download_failure_exits_1(self):
         with TemporaryDirectory() as tmpdir:
             config_dir = Path(tmpdir) / "config"
-            args = MagicMock(config_action="download", url="https://example.com/config.json")
+            args = config_args("download", "https://example.com/config.json")
 
             with patch.object(ws, "CONFIG_DIR", config_dir), \
                  patch.object(ws, "CONFIG_FILE", config_dir / "config.json"), \
@@ -627,7 +633,7 @@ class TestStatus(SafeTestCase):
 
             config_file = setup_config(tmpdir, config)
             config_dir = Path(tmpdir) / "config"
-            args = MagicMock()
+            args = MagicMock(json=False)
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
@@ -776,7 +782,7 @@ class TestValidate(SafeTestCase):
             self._create_full_workspace(tmpdir, config)
 
             config_file = setup_config(tmpdir, config)
-            args = MagicMock()
+            args = MagicMock(json=False)
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
@@ -792,7 +798,7 @@ class TestValidate(SafeTestCase):
             # Create nothing
 
             config_file = setup_config(tmpdir, config)
-            args = MagicMock()
+            args = MagicMock(json=False)
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
@@ -815,7 +821,7 @@ class TestValidate(SafeTestCase):
             (workspace_root / "code" / "mystery-org").mkdir()
 
             config_file = setup_config(tmpdir, config)
-            args = MagicMock()
+            args = MagicMock(json=False)
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
@@ -836,7 +842,7 @@ class TestValidate(SafeTestCase):
             (workspace_root / "code" / "extra-org").mkdir()
 
             config_file = setup_config(tmpdir, config)
-            args = MagicMock()
+            args = MagicMock(json=False)
 
             # Should NOT raise SystemExit — warnings only
             f = io.StringIO()
@@ -912,7 +918,7 @@ class TestHelp(SafeTestCase):
     """Help pages follow the command-line-interface bundle's style guide."""
 
     LISTING_SECTIONS = {"CORE COMMANDS", "CONFIGURATION", "GETTING STARTED", "FLAGS",
-                        "CREATE A CONFIG", "VIEW AND EDIT"}
+                        "CREATE A CONFIG", "VIEW AND EDIT", "REPOS"}
 
     def run_main(self, argv):
         f = io.StringIO()
@@ -953,7 +959,7 @@ class TestHelp(SafeTestCase):
     def test_config_page_lists_exactly_the_real_actions(self):
         parser, commands = ws.build_parser()
         action = next(a for a in commands["config"]._actions if a.dest == "config_action")
-        listed = self.listed_names(ws.HELP["config"], {"CREATE A CONFIG", "VIEW AND EDIT"})
+        listed = self.listed_names(ws.HELP["config"], {"CREATE A CONFIG", "VIEW AND EDIT", "REPOS"})
         self.assertEqual(sorted(listed), sorted(action.choices))
 
     def test_every_command_page_has_usage_and_exit_codes(self):
@@ -1063,7 +1069,10 @@ class TestMessages(SafeTestCase):
         for i, line in enumerate(lines):
             if line.endswith(":") and not line.startswith(" "):
                 self.assertLess(i + 1, len(lines), f"{label}: lead-in with no command")
-                self.assert_runs(lines[i + 1], label)
+                for offered in lines[i + 1:]:
+                    if not offered.startswith("  "):
+                        break
+                    self.assert_runs(offered, label)
 
     def assert_runs(self, line, label):
         """Feed a command a message offers back through the tool's parser."""
@@ -1106,6 +1115,27 @@ class TestMessages(SafeTestCase):
              False, ws.EXIT_CANNOT_RUN),
             ("external repo outside external-code/", ["status"],
              {"external-code": {"repos": [{"url": "u", "path": "code/x"}]}}, False, ws.EXIT_CANNOT_RUN),
+            ("add without url", ["config", "add"], valid, False, ws.EXIT_CANNOT_RUN),
+            ("add needs a path", ["config", "add", "git@x:you/app.git"], valid, False, ws.EXIT_CANNOT_RUN),
+            ("add outside the repo sections", ["config", "add", "u", "--path", "tmp/app"], valid, False,
+             ws.EXIT_CANNOT_RUN),
+            ("add code repo without org", ["config", "add", "u", "--path", "code/app"], valid, False,
+             ws.EXIT_CANNOT_RUN),
+            ("add with .. in path", ["config", "add", "u", "--path", "code/p/../../x"], valid, False,
+             ws.EXIT_CANNOT_RUN),
+            ("mode on a code repo", ["config", "add", "u", "--path", "code/p/app", "--mode", "read"], valid,
+             False, ws.EXIT_CANNOT_RUN),
+            ("upstream without contrib", ["config", "add", "u", "--mode", "read", "--upstream", "v"], valid,
+             False, ws.EXIT_CANNOT_RUN),
+            ("unknown mode value", ["config", "add", "u", "--mode", "fork"], valid, False, ws.EXIT_CANNOT_RUN),
+            ("add flag on another action", ["config", "show", "--mode", "read"], valid, False,
+             ws.EXIT_CANNOT_RUN),
+            ("path taken by another repo", ["config", "add", "u2", "--path", "code/p/app"],
+             dict(valid, code={"repos": [{"url": "u", "path": "code/p/app"}]}), False, ws.EXIT_FAILED),
+            ("repo already at another path", ["config", "add", "u", "--path", "code/p/other"],
+             dict(valid, code={"repos": [{"url": "u", "path": "code/p/app"}]}), False, ws.EXIT_FAILED),
+            ("remove without path", ["config", "remove"], valid, False, ws.EXIT_CANNOT_RUN),
+            ("scan, no config", ["scan"], None, False, ws.EXIT_CANNOT_RUN),
         ]
         for label, argv, config, dir_exists, expected in cases:
             with self.subTest(label):
@@ -1270,7 +1300,7 @@ class TestExternalCode(SafeTestCase):
             config_file = setup_config(tmpdir, config)
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), redirect_stderr(f):
-                ws.cmd_validate(MagicMock())  # warnings only: no SystemExit
+                ws.cmd_validate(MagicMock(json=False))  # warnings only: no SystemExit
             self.assertIn("Missing external-code/CLAUDE.md", f.getvalue())
 
 
@@ -1285,6 +1315,238 @@ class TestExampleConfig(SafeTestCase):
             self.assertNotIn("toolkits", config)
             modes = {r.get("mode") for r in config["external-code"]["repos"]}
             self.assertEqual(modes, set(ws.EXTERNAL_MODES))
+
+
+
+def fake_git_remotes(urls):
+    """A subprocess.run stand-in that answers git remote get-url origin from {path: url}."""
+    def run(cmd, **kwargs):
+        url = urls.get(cmd[2])
+        return MagicMock(returncode=0 if url else 2, stdout=(url or "") + "\n", stderr="")
+    return MagicMock(side_effect=run)
+
+
+class ConfigFileTestCase(SafeTestCase):
+    """Runs commands against a config.json in a temp dir whose workspace root is that dir."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.config_dir = self.root / "config"
+        self.config_dir.mkdir()
+        self.config_file = self.config_dir / "config.json"
+        self.write({"machine": "m", "workspace_root": str(self.root),
+                    "code": {"orgs": ["personal"], "repos": []}})
+        self.patches = [patch.object(ws, "CONFIG_DIR", self.config_dir),
+                        patch.object(ws, "CONFIG_FILE", self.config_file)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        self._tmp.cleanup()
+        super().tearDown()
+
+    def write(self, config):
+        self.config_file.write_text(json.dumps(config, indent=2) + "\n")
+
+    def read(self):
+        return json.loads(self.config_file.read_text())
+
+    def clone_on_disk(self, path):
+        (self.root / path / ".git").mkdir(parents=True)
+
+    def run_cli(self, argv, remotes=None):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with patch("subprocess.run", fake_git_remotes(remotes or {})), \
+             redirect_stdout(out), redirect_stderr(err):
+            try:
+                ws.main(argv)
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+
+class TestConfigAdd(ConfigFileTestCase):
+    def test_adds_a_code_repo_at_the_given_path(self):
+        code, out, err = self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertEqual(self.read()["code"]["repos"], [{"url": "git@x:you/app.git", "path": "code/personal/app"}])
+        self.assertTrue(err.startswith("Repo in config\n  added "), err)
+        self.assertIn("workspace init", err)
+
+    def test_adds_a_new_org(self):
+        code, _, err = self.run_cli(["config", "add", "git@x:org/app.git", "--path", "code/org-9/app"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read()["code"]["orgs"], ["personal", "org-9"])
+        self.assertIn("code.orgs  org-9", err)
+
+    def test_mode_puts_it_in_external_code(self):
+        code, _, _ = self.run_cli(["config", "add", "https://x/them/lib.git", "--mode", "read"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read()["external-code"]["repos"],
+                         [{"url": "https://x/them/lib.git", "path": "external-code/lib", "mode": "read"}])
+
+    def test_contrib_with_upstream(self):
+        self.run_cli(["config", "add", "git@x:you/tool.git", "--path", "external-code/tool-fork",
+                      "--mode", "contrib", "--upstream", "https://x/them/tool.git"])
+        self.assertEqual(self.read()["external-code"]["repos"], [{
+            "url": "git@x:you/tool.git", "upstream": "https://x/them/tool.git",
+            "path": "external-code/tool-fork", "mode": "contrib"}])
+
+    def test_external_path_without_mode_defaults_to_read(self):
+        self.run_cli(["config", "add", "https://x/them/lib.git", "--path", "external-code/lib"])
+        self.assertEqual(self.read()["external-code"]["repos"][0]["mode"], "read")
+
+    def test_infers_the_path_of_a_clone_already_on_disk(self):
+        self.clone_on_disk("code/personal/app")
+        path = str(self.root / "code/personal/app")
+        code, _, err = self.run_cli(["config", "add", "git@x:you/app.git"], remotes={path: "git@x:you/app.git"})
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read()["code"]["repos"], [{"url": "git@x:you/app.git", "path": "code/personal/app"}])
+        self.assertIn("workspace status", err)
+
+    def test_already_present_is_a_report_and_changes_nothing(self):
+        self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
+        before = self.config_file.read_bytes()
+        code, _, err = self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
+        self.assertEqual(code, 0)
+        self.assertTrue(err.startswith("Repo in config\n  exists "), err)
+        self.assertEqual(self.config_file.read_bytes(), before)
+
+    def test_keeps_every_other_key_and_its_order(self):
+        config = {"machine": "m", "workspace_root": str(self.root), "dotfiles": "~/d",
+                  "code": {"orgs": ["personal"], "repos": []}, "machines": {"m": {"skip": ["studio"]}}}
+        self.write(config)
+        self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
+        after = self.read()
+        self.assertEqual(list(after), list(config))
+        after["code"]["repos"] = []
+        self.assertEqual(after, config)
+
+    def test_writes_through_a_symlinked_config(self):
+        available = self.config_dir / "available"
+        available.mkdir()
+        target = available / "laptop.json"
+        target.write_text(self.config_file.read_text())
+        self.config_file.unlink()
+        self.config_file.symlink_to(Path("available") / "laptop.json")
+        self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
+        self.assertTrue(self.config_file.is_symlink())
+        self.assertEqual(len(json.loads(target.read_text())["code"]["repos"]), 1)
+        self.assertEqual(sorted(p.name for p in self.config_dir.iterdir()), ["available", "config.json"])
+
+    def test_refused_change_leaves_the_file_alone(self):
+        before = self.config_file.read_bytes()
+        code, _, _ = self.run_cli(["config", "add", "u", "--path", "code/app"])
+        self.assertEqual(code, ws.EXIT_CANNOT_RUN)
+        self.assertEqual(self.config_file.read_bytes(), before)
+
+    def test_repo_name(self):
+        for url, name in [("git@github.com:you/my-app.git", "my-app"), ("https://github.com/a/b", "b"),
+                          ("https://github.com/a/b.git/", "b"), ("/srv/git/thing.git", "thing")]:
+            with self.subTest(url):
+                self.assertEqual(ws.repo_name(url), name)
+
+
+class TestConfigRemove(ConfigFileTestCase):
+    def setUp(self):
+        super().setUp()
+        self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
+
+    def test_removes_the_entry(self):
+        code, _, err = self.run_cli(["config", "remove", "code/personal/app"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read()["code"]["repos"], [])
+        self.assertTrue(err.startswith("Repo not in config\n  removed "), err)
+
+    def test_keeps_the_clone_on_disk_and_says_so(self):
+        self.clone_on_disk("code/personal/app")
+        _, _, err = self.run_cli(["config", "remove", "code/personal/app/"])
+        self.assertTrue((self.root / "code/personal/app/.git").exists())
+        self.assertIn("still on disk", err)
+
+    def test_absent_is_a_report(self):
+        before = self.config_file.read_bytes()
+        code, _, err = self.run_cli(["config", "remove", "code/personal/nope"])
+        self.assertEqual(code, 0)
+        self.assertTrue(err.startswith("Repo not in config\n  absent "), err)
+        self.assertEqual(self.config_file.read_bytes(), before)
+
+
+class TestScan(ConfigFileTestCase):
+    def setUp(self):
+        super().setUp()
+        self.write({"machine": "m", "workspace_root": str(self.root),
+                    "code": {"orgs": ["personal"], "repos": [{"url": "u", "path": "code/personal/known"}]}})
+        for path in ["code/personal/known", "code/personal/new", "external-code/lib",
+                     "notebooks/no-remote",
+                     # a repo inside a repo, shallow enough that only stopping at the outer repo hides it
+                     "external-code/lib/plugins/nested",
+                     "code/.hidden/repo", "code/a/b/c/too-deep", "studio/productions/film"]:
+            self.clone_on_disk(path)
+        self.remotes = {str(self.root / "code/personal/new"): "git@x:you/new.git",
+                        str(self.root / "external-code/lib"): "https://x/them/lib.git"}
+
+    def test_json_lists_unconfigured_repos(self):
+        code, out, err = self.run_cli(["scan", "--json"], self.remotes)
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(json.loads(out), {"repos": [
+            {"path": "code/personal/new", "section": "code", "url": "git@x:you/new.git"},
+            {"path": "external-code/lib", "section": "external-code", "url": "https://x/them/lib.git"},
+            {"path": "notebooks/no-remote", "section": "notebooks", "url": None},
+        ]})
+
+    def test_human_output_rows_on_stdout_and_total_on_stderr(self):
+        code, out, err = self.run_cli(["scan"], self.remotes)
+        self.assertEqual(code, 0)
+        self.assertIn("code/personal/new", out)
+        self.assertIn("(no remote)", out)
+        self.assertTrue(err.startswith("3 repos not in config"), err)
+
+    def test_skipped_sections_are_not_scanned(self):
+        self.write({"machine": "m", "workspace_root": str(self.root),
+                    "machines": {"m": {"skip": ["code", "notebooks"]}}})
+        _, out, _ = self.run_cli(["scan", "--json"], self.remotes)
+        self.assertEqual([r["path"] for r in json.loads(out)["repos"]], ["external-code/lib"])
+
+    def test_nothing_found_is_a_report(self):
+        self.write({"machine": "m", "workspace_root": str(self.root / "empty")})
+        code, out, err = self.run_cli(["scan"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("Every repo in "), err)
+
+
+class TestJsonOutput(ConfigFileTestCase):
+    def test_status_json(self):
+        self.write({"machine": "m", "workspace_root": str(self.root),
+                    "code": {"repos": [{"url": "u", "path": "code/personal/app"}]},
+                    "external-code": {"repos": [{"url": "v", "path": "external-code/lib", "mode": "use"}]}})
+        self.clone_on_disk("external-code/lib")
+        code, out, err = self.run_cli(["status", "--json"])
+        self.assertEqual((code, err), (0, ""))
+        data = json.loads(out)
+        self.assertEqual(set(data), {"machine", "workspace_root", "config_dir", "config_repo", "directories", "repos"})
+        self.assertEqual(data["machine"], "m")
+        self.assertIs(data["config_repo"], False)
+        self.assertEqual(data["repos"], [
+            {"section": "code", "path": "code/personal/app", "status": "missing"},
+            {"section": "external-code", "path": "external-code/lib", "status": "ok", "mode": "use"},
+        ])
+        self.assertIn({"name": "external-code", "status": "ok"}, data["directories"])
+
+    def test_validate_json_keeps_the_exit_code(self):
+        code, out, err = self.run_cli(["validate", "--json"])
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertEqual(err, "")
+        data = json.loads(out)
+        self.assertEqual(set(data), {"errors", "warnings"})
+        self.assertTrue(any("Missing directory" in e for e in data["errors"]))
 
 
 if __name__ == "__main__":

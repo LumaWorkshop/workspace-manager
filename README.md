@@ -77,6 +77,9 @@ Update later with `uv tool upgrade workspace-manager`.
 | `workspace config show` | Print config.json to stdout (default) |
 | `workspace config edit` | Open config.json in $EDITOR |
 | `workspace config path` | Print config directory path |
+| `workspace config add <url>` | Add a repo; the path comes from `--path`, a matching clone already on disk, or `external-code/<name>` with `--mode` |
+| `workspace config remove <path>` | Remove a repo from config (files on disk are kept) |
+| `workspace scan` | List git repos in the workspace that config doesn't list |
 | &nbsp; | |
 | **Workspace** | |
 | `workspace init` | Create directory tree and clone repos (requires config) |
@@ -85,6 +88,7 @@ Update later with `uv tool upgrade workspace-manager`.
 | `workspace pull` | Pull latest changes for all repos (excludes studio) |
 | `workspace pull <section>` | Pull only repos in a specific section (code, external-code, notebooks, knowledge) |
 | `workspace validate` | Validate config and check directory tree is in sync |
+| `--json` on `status`, `validate`, `scan` | Machine-readable output; fields are only ever added ([ADR-0010](docs/decisions/ADR-0010-json-output.md)) |
 
 Existing directories are skipped. Existing repos are not re-cloned. Studio projects are excluded from init and pull — they typically use Git LFS or cloud storage.
 

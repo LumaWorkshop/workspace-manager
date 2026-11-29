@@ -37,3 +37,4 @@ number it was decided under.
 | [ADR-0007 Organize studio/ by role, with shared assets at paths that never change](ADR-0007-studio-assets.md) | draft |
 | [ADR-0008 Each asset collection's storage is configured per machine behind its fixed path](ADR-0008-asset-storage.md) | draft |
 | [ADR-0009 Help with config through a workspace-config skill that drives the CLI](ADR-0009-workspace-config-skill.md) | draft |
+| [ADR-0010 --json output only ever gains fields](ADR-0010-json-output.md) | draft |

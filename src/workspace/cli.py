@@ -1,6 +1,7 @@
 """Workspace manager — bootstrap and maintain ~/Workspace/ across machines."""
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -39,6 +40,10 @@ EXTERNAL_MODES = ["read", "contrib", "use"]
 DEFAULT_EXTERNAL_MODE = "read"
 PUSH_DISABLED = "DISABLED"
 
+# How many levels below each repo section scan looks for git repos.
+# code/<org>/<repo> is two; three also finds a repo nested one level too deep.
+SCAN_DEPTH = 3
+
 EXTERNAL_GUARD = """\
 # External code
 
@@ -58,7 +63,11 @@ EXIT_CANNOT_RUN = 2  # bad usage, or no usable config
 
 
 def say(text=""):
-    """Print a message about the run. Messages go to stderr; data goes to stdout."""
+    """Print a message about the run. Messages go to stderr; data goes to stdout.
+
+    Flushes stdout first, so the two stay in order when they share a pipe or log.
+    """
+    sys.stdout.flush()
     print(text, file=sys.stderr)
 
 
@@ -66,16 +75,18 @@ def count(n, noun):
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
-def refuse(heading, detail=(), lead=None, command=None, code=EXIT_FAILED):
-    """Print a refusal as heading, indented detail, then a command or condition, and exit."""
+def refuse(heading, detail=(), lead=None, command=None, code=EXIT_FAILED, commands=()):
+    """Print a refusal as heading, indented detail, then commands or a condition, and exit."""
     say(heading)
     for line in detail:
         say(f"  {line}")
+    commands = [command] if command else list(commands)
     if lead:
         say()
-        if command:
+        if commands:
             say(f"{lead}:")
-            say(f"  {command}")
+            for c in commands:
+                say(f"  {c}")
         else:
             say(lead)
     sys.exit(code)
@@ -105,7 +116,12 @@ def load_config():
             "workspace config edit",
             code=EXIT_CANNOT_RUN,
         )
+    check_config(config)
+    return config
 
+
+def check_config(config):
+    """Refuse a config the tool can't work with. Used on load and before every write."""
     # toolkits/ was retired (ADR-0006). Refuse rather than silently skip its repos.
     if config.get("toolkits", {}).get("repos"):
         refuse(
@@ -151,7 +167,57 @@ def load_config():
                 code=EXIT_CANNOT_RUN,
             )
 
-    return config
+
+def write_config(config):
+    """Write config back as 2-space JSON, through a symlink if config.json is one."""
+    check_config(config)
+    target = CONFIG_FILE.resolve()
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+    os.replace(tmp, target)
+
+
+def configured_repos(config):
+    """Every configured repo, as (section, repo) pairs."""
+    return [(section, repo) for section in REPO_SECTIONS for repo in config.get(section, {}).get("repos", [])]
+
+
+def origin_url(path):
+    result = subprocess.run(
+        ["git", "-C", str(path), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def find_unconfigured_repos(config, workspace_root, skip_dirs):
+    """Git repos under the repo sections that config doesn't list, as (path, url) pairs."""
+    known = {repo["path"].rstrip("/") for _, repo in configured_repos(config)}
+    found = []
+
+    def walk(directory, depth):
+        for child in sorted(directory.iterdir()):
+            if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+                continue
+            if (child / ".git").exists():
+                rel = child.relative_to(workspace_root).as_posix()
+                if rel not in known:
+                    found.append((rel, origin_url(child)))
+            elif depth < SCAN_DEPTH:
+                walk(child, depth + 1)
+
+    for section in REPO_SECTIONS:
+        section_dir = workspace_root / section
+        if section not in skip_dirs and section_dir.is_dir():
+            walk(section_dir, 1)
+    return found
+
+
+def repo_name(url):
+    """The repo's name from its URL: git@host:you/my-app.git -> my-app."""
+    name = re.split(r"[/:]", url.rstrip("/"))[-1]
+    return name[:-4] if name.endswith(".git") else name
 
 
 def external_mode(repo):
@@ -378,7 +444,20 @@ def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
 
 def cmd_config(args):
     """Manage the workspace config file."""
-    if args.config_action == "init":
+    add_flags = [f for f in ("path", "mode", "upstream") if getattr(args, f) is not None]
+    if add_flags and args.config_action != "add":
+        refuse(
+            f"--{add_flags[0]} only works with config add",
+            lead="See usage with",
+            command="workspace config --help",
+            code=EXIT_CANNOT_RUN,
+        )
+
+    if args.config_action == "add":
+        config_add(args)
+    elif args.config_action == "remove":
+        config_remove(args)
+    elif args.config_action == "init":
         if CONFIG_FILE.exists():
             state = "exists "
         elif CONFIG_EXAMPLE.is_file():
@@ -408,7 +487,7 @@ def cmd_config(args):
     elif args.config_action == "path":
         print(CONFIG_DIR)
     elif args.config_action == "clone":
-        if not args.url:
+        if not args.target:
             refuse(
                 "clone needs a repo URL",
                 lead="Clone one with",
@@ -423,7 +502,7 @@ def cmd_config(args):
             )
         say(f"Cloning config repo...")
         result = subprocess.run(
-            ["git", "clone", args.url, str(CONFIG_DIR)],
+            ["git", "clone", args.target, str(CONFIG_DIR)],
             capture_output=True,
             text=True,
         )
@@ -431,7 +510,7 @@ def cmd_config(args):
             refuse("Could not clone config repo", result.stderr.strip().splitlines())
         say(f"Cloned to {CONFIG_DIR}")
     elif args.config_action == "download":
-        if not args.url:
+        if not args.target:
             refuse(
                 "download needs a URL",
                 lead="Download one with",
@@ -446,17 +525,199 @@ def cmd_config(args):
             )
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         say(f"Downloading config...")
-        ok, err = download_url(args.url, CONFIG_FILE)
+        ok, err = download_url(args.target, CONFIG_FILE)
         if not ok:
-            refuse("Could not download config", [f"{args.url}: {err}"])
+            refuse("Could not download config", [f"{args.target}: {err}"])
         # Validate it's valid JSON
         try:
             with open(CONFIG_FILE) as f:
                 json.load(f)
         except json.JSONDecodeError as e:
             CONFIG_FILE.unlink()
-            refuse("Downloaded file is not valid JSON", [f"{args.url}: {e}"])
+            refuse("Downloaded file is not valid JSON", [f"{args.target}: {e}"])
         say(f"Downloaded to {CONFIG_FILE}")
+
+
+def config_add(args):
+    """Add a repo entry to config, inferring its path when that's unambiguous."""
+    url = args.target
+    if not url:
+        refuse(
+            "add needs a repo URL",
+            lead="Add one with",
+            command="workspace config add <url> --path <path>",
+            code=EXIT_CANNOT_RUN,
+        )
+    config = load_config()
+    workspace_root = get_workspace_root(config)
+    skip_dirs = set(get_machine_config(config).get("skip", []))
+    name = repo_name(url)
+
+    path = args.path
+    if path is None:
+        on_disk = [p for p, u in find_unconfigured_repos(config, workspace_root, skip_dirs) if u == url]
+        if len(on_disk) == 1:
+            path = on_disk[0]
+        elif on_disk:
+            refuse(
+                "This repo is cloned in more than one place",
+                on_disk,
+                "Pick one with",
+                f"workspace config add {url} --path <path>",
+                code=EXIT_CANNOT_RUN,
+            )
+        elif args.mode:
+            path = f"external-code/{name}"
+        else:
+            refuse(
+                "config add needs a path for this repo",
+                [f"{url} isn't cloned in the workspace, so whose it is can't be told"],
+                "Add it as yours, or as someone else's, with one of",
+                commands=[
+                    f"workspace config add {url} --path code/<org>/{name}",
+                    f"workspace config add {url} --mode read",
+                ],
+                code=EXIT_CANNOT_RUN,
+            )
+    path = path.rstrip("/")
+
+    parts = path.split("/")
+    section = parts[0]
+    if path.startswith("/") or ".." in parts or section not in REPO_SECTIONS:
+        refuse(
+            f"Can't add a repo at {path}",
+            [f"paths start with one of {', '.join(s + '/' for s in REPO_SECTIONS)}"],
+            "Add it with",
+            f"workspace config add {url} --path code/<org>/{name}",
+            code=EXIT_CANNOT_RUN,
+        )
+    if section == "code" and len(parts) < 3:
+        refuse(
+            f"Can't add a repo at {path}",
+            ["code repos go under an org: code/<org>/<name>"],
+            "Add it with",
+            f"workspace config add {url} --path code/<org>/{name}",
+            code=EXIT_CANNOT_RUN,
+        )
+    if section != "external-code" and (args.mode or args.upstream):
+        refuse(
+            "--mode and --upstream only apply to external-code repos",
+            [f"{path} is in {section}/"],
+            "Add it as someone else's with",
+            f"workspace config add {url} --path external-code/{name} --mode read",
+            code=EXIT_CANNOT_RUN,
+        )
+    mode = args.mode or DEFAULT_EXTERNAL_MODE
+    if args.upstream and mode != "contrib":
+        refuse(
+            "--upstream only applies to contrib repos",
+            lead="Add it as a contrib repo with",
+            command=f"workspace config add {url} --mode contrib --upstream {args.upstream}",
+            code=EXIT_CANNOT_RUN,
+        )
+
+    for existing_section, repo in configured_repos(config):
+        if repo["path"].rstrip("/") == path and repo["url"] == url:
+            say("Repo in config")
+            say(f"  exists   {existing_section}.repos  {path}")
+            return
+        if repo["path"].rstrip("/") == path:
+            refuse(
+                f"Another repo is configured at {path}",
+                [f"{existing_section}.repos has {repo['url']} there"],
+                "Add this one at a different path with",
+                f"workspace config add {url} --path <path>",
+            )
+        if repo["url"] == url:
+            refuse(
+                "This repo is already in config at another path",
+                [f"{existing_section}.repos has it at {repo['path']}"],
+                "To change its path, remove it first with",
+                f"workspace config remove {repo['path']}",
+            )
+
+    entry = {"url": url}
+    if args.upstream:
+        entry["upstream"] = args.upstream
+    entry["path"] = path
+    if section == "external-code":
+        entry["mode"] = mode
+
+    new = copy.deepcopy(config)
+    new.setdefault(section, {}).setdefault("repos", []).append(entry)
+    added_org = None
+    if section == "code":
+        orgs = new["code"].setdefault("orgs", [])
+        if parts[1] not in orgs:
+            orgs.append(parts[1])
+            added_org = parts[1]
+    write_config(new)
+
+    say("Repo in config")
+    say(f"  added    {section}.repos  {path}")
+    if added_org:
+        say(f"  added    code.orgs  {added_org}")
+    say()
+    if (workspace_root / path).exists():
+        say("See it with:")
+        say("  workspace status")
+    else:
+        say("Clone it with:")
+        say("  workspace init")
+
+
+def config_remove(args):
+    """Remove a repo entry from config. Never touches files on disk."""
+    path = (args.target or "").rstrip("/")
+    if not path:
+        refuse(
+            "remove needs a repo path",
+            lead="See configured repos with",
+            command="workspace status",
+            code=EXIT_CANNOT_RUN,
+        )
+    config = load_config()
+    workspace_root = get_workspace_root(config)
+
+    for section, repo in configured_repos(config):
+        if repo["path"].rstrip("/") == path:
+            new = copy.deepcopy(config)
+            new[section]["repos"] = [r for r in new[section]["repos"] if r["path"].rstrip("/") != path]
+            write_config(new)
+            say("Repo not in config")
+            say(f"  removed  {section}.repos  {path}")
+            if (workspace_root / path).exists():
+                say()
+                say(f"The clone at {path} is still on disk; remove does not delete files.")
+            return
+
+    say("Repo not in config")
+    say(f"  absent   {path}")
+
+
+def cmd_scan(args):
+    """List git repos in the workspace that config doesn't list."""
+    config = load_config()
+    workspace_root = get_workspace_root(config)
+    skip_dirs = set(get_machine_config(config).get("skip", []))
+    found = find_unconfigured_repos(config, workspace_root, skip_dirs)
+
+    if args.json:
+        repos = [{"path": p, "section": p.split("/")[0], "url": u} for p, u in found]
+        print(json.dumps({"repos": repos}, indent=2))
+        return
+    if not found:
+        say(f"Every repo in {workspace_root} is in config")
+        return
+
+    width = max(len(p) for p, _ in found)
+    for p, u in found:
+        print(f"  {p:{width}}  {u or '(no remote)'}")
+    print()
+    say(f"{count(len(found), 'repo')} not in config")
+    say()
+    say("Add one with:")
+    say("  workspace config add <url> --path <path>")
 
 
 def cmd_pull(args):
@@ -610,15 +871,17 @@ def cmd_validate(args):
                     warnings.append(f"Extra directory not in config: code/{child.name}/")
 
     # Report
-    if errors:
+    if args.json:
+        print(json.dumps({"errors": errors, "warnings": warnings}, indent=2))
+    elif errors:
         say("Errors:")
         for e in errors:
             say(f"  {e}")
-    if warnings:
+    if warnings and not args.json:
         say("Warnings:")
         for w in warnings:
             say(f"  {w}")
-    if not errors and not warnings:
+    if not errors and not warnings and not args.json:
         say("Workspace is in sync with config.")
 
     if errors:
@@ -632,36 +895,53 @@ def cmd_status(args):
     machine_config = get_machine_config(config)
     skip_dirs = set(machine_config.get("skip", []))
 
-    print(f"Machine: {get_machine_name(config) or 'not set'}")
-    print(f"Workspace: {workspace_root}")
-    print(f"Config: {CONFIG_DIR}")
-    is_git = (CONFIG_DIR / ".git").exists()
-    print(f"Config repo: {'yes' if is_git else 'no (local only)'}")
-    print()
-
-    # Check top-level dirs
+    directories = []
     for d in TOP_LEVEL_DIRS:
-        dir_path = workspace_root / d
         if d in skip_dirs:
             status = "skipped"
-        elif dir_path.exists():
+        elif (workspace_root / d).exists():
             status = "ok"
         else:
-            status = "MISSING"
-        print(f"  {d:20s} {status}")
+            status = "missing"
+        directories.append({"name": d, "status": status})
 
-    # Check repos
-    print()
-    for section in REPO_SECTIONS:
+    repos = []
+    for section, repo in configured_repos(config):
         if section in skip_dirs:
             continue
-        repos = config.get(section, {}).get("repos", [])
-        for repo in repos:
-            rel_path = repo["path"]
-            full_path = workspace_root / rel_path
-            status = "ok" if full_path.exists() else "MISSING"
-            mode = f"  {external_mode(repo)}" if section == "external-code" else ""
-            print(f"  {rel_path:50s} {status}{mode}")
+        entry = {
+            "section": section,
+            "path": repo["path"],
+            "status": "ok" if (workspace_root / repo["path"]).exists() else "missing",
+        }
+        if section == "external-code":
+            entry["mode"] = external_mode(repo)
+        repos.append(entry)
+
+    machine = get_machine_name(config)
+    is_git = (CONFIG_DIR / ".git").exists()
+    if args.json:
+        print(json.dumps({
+            "machine": machine,
+            "workspace_root": str(workspace_root),
+            "config_dir": str(CONFIG_DIR),
+            "config_repo": is_git,
+            "directories": directories,
+            "repos": repos,
+        }, indent=2))
+        return
+
+    print(f"Machine: {machine or 'not set'}")
+    print(f"Workspace: {workspace_root}")
+    print(f"Config: {CONFIG_DIR}")
+    print(f"Config repo: {'yes' if is_git else 'no (local only)'}")
+    print()
+    for d in directories:
+        print(f"  {d['name']:20s} {d['status'].replace('missing', 'MISSING')}")
+    print()
+    for r in repos:
+        mode = f"  {r['mode']}" if "mode" in r else ""
+        print(f"  {r['path']:50s} {r['status'].replace('missing', 'MISSING')}{mode}")
 
 
 TAGLINE = "An opinionated system for organizing workspaces and projects across machines."
@@ -682,6 +962,7 @@ CORE COMMANDS
 
 CONFIGURATION
   config              Create, show, and edit the config
+  scan                Find repos in the workspace that the config doesn't list
 
 GETTING STARTED
   init                Create the directory tree and clone repos
@@ -733,7 +1014,7 @@ EXIT CODES
 Manage the config — where your repos, orgs, and machines are defined.
 
 USAGE
-  workspace config [<action>] [<url>]
+  workspace config [<action>] [<url>|<path>] [flags]
 
 CREATE A CONFIG
   init                Copy the example template
@@ -745,13 +1026,21 @@ VIEW AND EDIT
   edit                Open config.json in $EDITOR
   path                Print the config directory
 
+REPOS
+  add <url>           Add a repo, inferring its path when it can
+  remove <path>       Remove a repo from the config; files on disk are kept
+
 FLAGS
+  --path <path>       For add: where the repo goes, such as code/personal/my-app
+  --mode <mode>       For add: read, contrib, or use (external-code only)
+  --upstream <url>    For add: the original repo of a contrib fork
   -h, --help          Show this
 
 EXAMPLES
   $ workspace config init
   $ workspace config edit
-  $ workspace config clone git@github.com:you/workspace-config.git
+  $ workspace config add git@github.com:you/my-app.git --path code/personal/my-app
+  $ workspace config add https://github.com/someone/some-library.git --mode read
 
 NOTES
   Config lives in ~/.config/workspace, or $XDG_CONFIG_HOME/workspace if set.
@@ -759,26 +1048,35 @@ NOTES
   then "machine" in config.json.
   clone and download refuse if a config is already there; init leaves it alone.
   clone and download need a network.
+  Without --path, add uses the path of a matching clone already in the
+  workspace, or external-code/<name> when --mode is given.
+  add also adds a new org to code.orgs.
+  add and remove rewrite config.json as 2-space JSON, through the symlink if
+  config.json is one.
 
 EXIT CODES
-  0 fine   1 a clone or download failed, or a config is in the way
-  2 bad usage, or no config to show or edit
+  0 fine, including a repo already added or already absent
+  1 a clone or download failed, or a config or repo is in the way
+  2 bad usage, or no config to show, edit, or change
 """,
     "status": """\
 Show what exists in the workspace and what is missing.
 
 USAGE
-  workspace status
+  workspace status [--json]
 
 FLAGS
+  --json              Print the result as JSON
   -h, --help          Show this
 
 EXAMPLES
   $ workspace status
+  $ workspace status --json
 
 NOTES
   Reports missing items but still exits 0. To fail on them:
     workspace validate
+  The --json output only ever gains fields; existing ones keep their names.
 
 EXIT CODES
   0 fine   2 bad usage, or no usable config
@@ -811,22 +1109,49 @@ EXIT CODES
 Check the config, and that the workspace tree matches it.
 
 USAGE
-  workspace validate
+  workspace validate [--json]
 
 FLAGS
+  --json              Print the errors and warnings as JSON
   -h, --help          Show this
 
 EXAMPLES
   $ workspace validate
+  $ workspace validate --json
 
 NOTES
   Missing directories, repos, the dotfiles link, or a machine name are errors.
   Extra org directories under code/, a stale dotfiles link, and a missing
   external-code/CLAUDE.md are warnings.
   Works offline.
+  The --json output only ever gains fields; existing ones keep their names.
 
 EXIT CODES
   0 in sync, or warnings only   1 out of sync   2 bad usage, or no usable config
+""",
+    "scan": """\
+Find git repos in the workspace that the config doesn't list.
+
+USAGE
+  workspace scan [--json]
+
+FLAGS
+  --json              Print the result as JSON
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace scan
+  $ workspace scan --json
+
+NOTES
+  Looks under code/, external-code/, notebooks/, and knowledge/, up to three
+  levels deep, and shows each repo's origin URL. Changes nothing.
+  To add a repo it finds:
+    workspace config add <url> --path <path>
+  The --json output only ever gains fields; existing ones keep their names.
+
+EXIT CODES
+  0 fine, including nothing found   2 bad usage, or no usable config
 """,
     "help": """\
 Show help for workspace or one of its commands.
@@ -849,10 +1174,11 @@ EXIT CODES
 USAGE = {
     None: "workspace <command> [args]",
     "init": "workspace init [--dry-run]",
-    "config": "workspace config [<action>] [<url>]",
-    "status": "workspace status",
+    "config": "workspace config [<action>] [<url>|<path>] [flags]",
+    "status": "workspace status [--json]",
     "pull": "workspace pull [<section>]",
-    "validate": "workspace validate",
+    "validate": "workspace validate [--json]",
+    "scan": "workspace scan [--json]",
     "help": "workspace help [<command>]",
 }
 
@@ -904,17 +1230,25 @@ def build_parser():
         "config_action",
         nargs="?",
         default="show",
-        choices=["init", "show", "edit", "path", "clone", "download"],
+        choices=["init", "show", "edit", "path", "clone", "download", "add", "remove"],
         metavar="<action>",
     )
-    config_parser.add_argument("url", nargs="?", metavar="<url>")
+    config_parser.add_argument("target", nargs="?", metavar="<url>|<path>")
+    config_parser.add_argument("--path", metavar="<path>")
+    config_parser.add_argument("--mode", choices=EXTERNAL_MODES, metavar="<mode>")
+    config_parser.add_argument("--upstream", metavar="<url>")
 
-    add("status")
+    status_parser = add("status")
+    status_parser.add_argument("--json", action="store_true")
 
     pull_parser = add("pull")
     pull_parser.add_argument("section", nargs="?", metavar="<section>")
 
-    add("validate")
+    validate_parser = add("validate")
+    validate_parser.add_argument("--json", action="store_true")
+
+    scan_parser = add("scan")
+    scan_parser.add_argument("--json", action="store_true")
 
     help_parser = add("help")
     help_parser.add_argument(
@@ -945,6 +1279,8 @@ def main(argv=None):
         cmd_pull(args)
     elif args.command == "validate":
         cmd_validate(args)
+    elif args.command == "scan":
+        cmd_scan(args)
 
 
 if __name__ == "__main__":

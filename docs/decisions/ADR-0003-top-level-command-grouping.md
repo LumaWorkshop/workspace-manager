@@ -32,6 +32,7 @@ CORE COMMANDS
 
 CONFIGURATION
   config              Create, show, and edit the config
+  scan                Find repos in the workspace that the config doesn't list
 
 GETTING STARTED
   init                Create the directory tree and clone repos
@@ -39,7 +40,11 @@ GETTING STARTED
 ```
 
 Inside `config --help`, the actions are split into CREATE A CONFIG (`init`,
-`clone`, `download`) and VIEW AND EDIT (`show`, `edit`, `path`).
+`clone`, `download`), VIEW AND EDIT (`show`, `edit`, `path`), and REPOS (`add`,
+`remove`).
+
+**`scan` sits with `config`** because what it finds is what's missing from the
+config. It's run when adopting the tool or tidying up, not in the weekly loop.
 
 ## Why
 
