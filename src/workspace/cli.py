@@ -63,7 +63,11 @@ EXIT_CANNOT_RUN = 2  # bad usage, or no usable config
 
 
 def say(text=""):
-    """Print a message about the run. Messages go to stderr; data goes to stdout."""
+    """Print a message about the run. Messages go to stderr; data goes to stdout.
+
+    Flushes stdout first, so the two stay in order when they share a pipe or log.
+    """
+    sys.stdout.flush()
     print(text, file=sys.stderr)
 
 
