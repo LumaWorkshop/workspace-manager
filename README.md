@@ -63,6 +63,8 @@ Update later with `uv tool upgrade workspace-manager`.
 │   │   └── graphics/        #     e.g. paper-textures-pack/
 │   └── video-editor/        #   Video editor media cache and proxies
 │
+├── scratch/                 # Throwaway work in progress; delete things when done
+│
 └── dotfiles -> <symlinked dotfiles path> 
 ```
 
@@ -94,7 +96,7 @@ Existing directories are skipped. Existing repos are not re-cloned. Studio proje
 
 ## Configuration
 
-Config lives in `~/.config/workspace/config.json` (or `$XDG_CONFIG_HOME/workspace/config.json` if set). Run `workspace config path` to print the directory. See [src/workspace/config.example.json](src/workspace/config.example.json) for the full schema.
+Config lives in `~/.config/workspace-manager/config.json` (or `$XDG_CONFIG_HOME/workspace-manager/config.json` if set). Run `workspace config path` to print the directory. See [src/workspace/config.example.json](src/workspace/config.example.json) for the full schema.
 
 <details>
 <summary><b>[Expand Key Fields]</b> 👈</summary>
@@ -169,6 +171,7 @@ The target depth is `Workspace/<grouping>/<project>/`. The only exception is `co
 | `studio/productions/<production>` | 3 | One folder per piece of work, any medium |
 | `studio/assets/<kind>/<collection>` | 4 | The deepest path in the layout, on purpose: productions store it, so it must never change |
 | `knowledge/<item>` | 2 | Flat — PKM, reference material, and documents side by side |
+| `scratch/<item>` | 2 | Flat — throwaway work, nothing organized |
 | `external-code/<repo>` | 2 | Flat — named after the repo; how you use it is a mode in config |
 
 ### Groupings are portable
@@ -180,6 +183,7 @@ Every top-level directory is activity-based and universal:
 - **notebooks/** — present wherever you do research and analysis
 - **studio/** — present on creative workstations
 - **knowledge/** — present wherever you manage personal knowledge, reference material, or documents
+- **scratch/** — present everywhere, for throwaway work on that machine
 - **dotfiles** — present wherever you manage system config
 
 Only the contents inside `code/` vary by machine (your work laptop might only have `org-1/`, your personal machine has `personal/` + `org-2/`). The top-level structure is identical everywhere.
@@ -249,6 +253,13 @@ Per-directory rules for what goes where and how each section is used.
 - The distinction between types is obvious from the item name — no subdirectory wrappers needed.
 - For things a person reads. Context files a program loads by path go in `code/` (yours) or `external-code/` (someone else's).
 - Not for active development — if you start contributing to a reference repo, move it to `external-code/` in `contrib` mode.
+
+### scratch/
+
+- Throwaway work you're doing right now: a quick experiment, a downloaded file to look at, a one-off script.
+- Flat. Nothing is organized inside it, and nothing in it is cloned or pulled by `workspace`.
+- You delete things when you're done. Nothing deletes them for you, which is why it isn't called `tmp/`.
+- Anything worth keeping moves to its real home: `code/`, `notebooks/`, `knowledge/`, or `studio/`.
 
 ### dotfiles
 

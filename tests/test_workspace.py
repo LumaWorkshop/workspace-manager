@@ -11,7 +11,7 @@ SAFETY ARCHITECTURE:
      subprocess.run with its own mock
   3. CONFIG_DIR, CONFIG_FILE, and ENV_FILE are redirected to an empty temp
      directory, so no test can read or write the user's real config
-     (~/.config/workspace). Tests that need config patch these themselves.
+     (~/.config/workspace-manager). Tests that need config patch these themselves.
   4. Individual tests that call cmd_init must ALSO patch CONFIG_DIR and
      CONFIG_FILE to point inside a temp directory
 
@@ -75,7 +75,7 @@ def setUpModule():
     """Install global safety guards before any test runs."""
     global _guard_config_dir
     _guard_config_dir = TemporaryDirectory()
-    guard_config = Path(_guard_config_dir.name) / "workspace"
+    guard_config = Path(_guard_config_dir.name) / "workspace-manager"
     _global_patches.extend([
         patch.object(shutil, "move", side_effect=safe_shutil_move),
         patch.object(subprocess, "run", side_effect=safe_subprocess_run),
@@ -228,16 +228,16 @@ class TestSafety(SafeTestCase):
 class TestDefaultConfigDir(SafeTestCase):
     def test_uses_xdg_config_home(self):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/xdg"}):
-            self.assertEqual(ws.default_config_dir(), Path("/tmp/xdg/workspace"))
+            self.assertEqual(ws.default_config_dir(), Path("/tmp/xdg/workspace-manager"))
 
     def test_falls_back_to_dot_config(self):
         env = {k: v for k, v in os.environ.items() if k != "XDG_CONFIG_HOME"}
         with patch.dict(os.environ, env, clear=True):
-            self.assertEqual(ws.default_config_dir(), Path.home() / ".config" / "workspace")
+            self.assertEqual(ws.default_config_dir(), Path.home() / ".config" / "workspace-manager")
 
     def test_ignores_relative_xdg_config_home(self):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative/dir"}):
-            self.assertEqual(ws.default_config_dir(), Path.home() / ".config" / "workspace")
+            self.assertEqual(ws.default_config_dir(), Path.home() / ".config" / "workspace-manager")
 
 
 class TestGetWorkspaceRoot(SafeTestCase):
@@ -475,7 +475,7 @@ class TestConfigInit(SafeTestCase):
     def test_config_init_uses_packaged_example(self):
         """The example template ships inside the package and is valid JSON."""
         with TemporaryDirectory() as tmpdir:
-            config_dir = Path(tmpdir) / "workspace"
+            config_dir = Path(tmpdir) / "workspace-manager"
             args = config_args("init", None)
 
             with patch.object(ws, "CONFIG_DIR", config_dir), \
@@ -1043,7 +1043,7 @@ class TestMessages(SafeTestCase):
     def run_cli(self, argv, config=None, config_dir_exists=False):
         """Run main() against an isolated config dir; return (code, stdout, stderr)."""
         with TemporaryDirectory() as tmpdir:
-            config_dir = Path(tmpdir) / "workspace"
+            config_dir = Path(tmpdir) / "workspace-manager"
             if config is not None or config_dir_exists:
                 config_dir.mkdir()
             if config is not None:
@@ -1505,8 +1505,17 @@ class TestScan(ConfigFileTestCase):
         code, out, err = self.run_cli(["scan"], self.remotes)
         self.assertEqual(code, 0)
         self.assertIn("code/personal/new", out)
-        self.assertIn("(no remote)", out)
-        self.assertTrue(err.startswith("3 repos not in config"), err)
+        groups = out.split("\n\n")
+        self.assertTrue(groups[0].startswith("Not in config\n"), out)
+        self.assertNotIn("notebooks/no-remote", groups[0])
+        self.assertTrue(groups[1].startswith("No remote, so config can't record them\n  notebooks/no-remote"), out)
+        self.assertTrue(err.startswith("3 repos not in config, 1 with no remote\n"), err)
+        self.assertIn("exists only on this disk", err)
+
+    def test_only_repos_with_no_remote(self):
+        _, out, err = self.run_cli(["scan"])  # no remotes at all
+        self.assertTrue(out.startswith("No remote, so config can't record them\n"), out)
+        self.assertNotIn("Add one with", err)
 
     def test_skipped_sections_are_not_scanned(self):
         self.write({"machine": "m", "workspace_root": str(self.root),

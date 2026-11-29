@@ -33,7 +33,7 @@ We will print these shapes, as 2-space JSON, to stdout:
 {
   "machine": "macbook-personal",
   "workspace_root": "/Users/you/Workspace",
-  "config_dir": "/Users/you/.config/workspace",
+  "config_dir": "/Users/you/.config/workspace-manager",
   "config_repo": true,
   "directories": [{ "name": "code", "status": "ok" }],
   "repos": [
