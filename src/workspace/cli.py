@@ -7,8 +7,9 @@ import subprocess
 import sys
 import urllib.request
 import urllib.error
-from importlib import resources
+from importlib import metadata, resources
 from pathlib import Path
+
 
 def default_config_dir():
     """Config lives in $XDG_CONFIG_HOME/workspace, falling back to ~/.config/workspace."""
@@ -502,116 +503,258 @@ def cmd_status(args):
             print(f"  {rel_path:50s} {status}")
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        prog="workspace",
-        description="Bootstrap and maintain ~/Workspace/ across machines.",
-        epilog="""
-getting started:
-  1. workspace config init          # set up config from template
-  2. workspace config edit          # customize with your repos
-  3. workspace init                 # create directories and clone repos
+TAGLINE = "An opinionated system for organizing workspaces and projects across machines."
 
-or use a private config repo:
-  1. workspace config clone <url>   # clone your config repo
-  2. workspace init                 # create directories and clone repos
+# Help pages follow the command-line-interface bundle's style guide:
+# https://github.com/LumaStack/luma-catalog-prototype/tree/main/catalog/bundles/command-line-interface
+HELP = {
+    None: f"""\
+{TAGLINE}
+
+USAGE
+  workspace <command> [args]
+
+CORE COMMANDS
+  pull                Pull the latest changes in every cloned repo
+  status              Show what exists in the workspace and what is missing
+  validate            Check that the workspace tree matches the config
+
+CONFIGURATION
+  config              Create, show, and edit the config
+
+GETTING STARTED
+  init                Create the directory tree and clone repos
+  help                Show help for a command
+
+FLAGS
+  -h, --help          Show help for command
+  --version           Show version
+
+EXAMPLES
+  $ workspace config clone git@github.com:you/workspace-config.git
+  $ workspace init --dry-run
+  $ workspace init
+  $ workspace status
+  $ workspace pull
+
+LEARN MORE
+  Use workspace <command> --help for more about a command.
+  https://github.com/lumaworkshop/workspace-manager
 """,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    subparsers = parser.add_subparsers(dest="command")
+    "init": """\
+Create the workspace directory tree and clone the repos in your config.
 
-    # init
-    init_parser = subparsers.add_parser(
-        "init",
-        help="Create directory tree and clone repos from config",
-        description="Create the workspace directory tree and clone repos. "
-                    "Requires config to exist — run 'workspace config init' first.",
-        epilog="""
-examples:
-  workspace init
-  workspace init --dry-run
+USAGE
+  workspace init [--dry-run]
+
+FLAGS
+  -n, --dry-run       Show what would be done without doing it
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace init --dry-run
+  $ workspace init
+
+NOTES
+  Needs a config first. To create one:
+    workspace config init
+  Existing directories and repos are left alone, so init is safe to re-run.
+  Studio repos are never cloned; studio/ only gets its category directories.
+  Cloning needs a network.
+
+EXIT CODES
+  0 fine   1 no config, or the config is invalid   2 bad usage
 """,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    init_parser.add_argument(
-        "--dry-run", action="store_true",
-        help="show what would be done without doing it",
-    )
+    "config": """\
+Manage the config — where your repos, orgs, and machines are defined.
 
-    # config
-    config_parser = subparsers.add_parser(
-        "config",
-        help="Manage config (init, show, edit, clone, download)",
-        description="Set up and manage the workspace config file.",
-        epilog="""
-actions:
-  init            create config from example template
-  show (default)  print config.json to stdout
-  edit            open config.json in $EDITOR
-  path            print the config directory path
-  clone <url>     git clone a config repo into the config directory
-  download <url>  download a config.json from a URL
+USAGE
+  workspace config [<action>] [<url>]
 
-examples:
-  workspace config init
-  workspace config edit
-  workspace config clone git@github.com:you/workspace-configs.git
-  workspace config download https://raw.githubusercontent.com/you/configs/main/macbook.json
+CREATE A CONFIG
+  init                Copy the example template
+  clone <url>         Clone a config repo into the config directory
+  download <url>      Download a config.json from a URL
+
+VIEW AND EDIT
+  show                Print config.json (the default)
+  edit                Open config.json in $EDITOR
+  path                Print the config directory
+
+FLAGS
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace config init
+  $ workspace config edit
+  $ workspace config clone git@github.com:you/workspace-config.git
+
+NOTES
+  Config lives in ~/.config/workspace, or $XDG_CONFIG_HOME/workspace if set.
+  The machine name comes from .env in that directory, then $WORKSPACE_MACHINE,
+  then "machine" in config.json.
+  init, clone, and download refuse if a config is already there.
+  clone and download need a network.
+
+EXIT CODES
+  0 fine   1 the downloaded file is not valid JSON   2 bad usage
 """,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    "status": """\
+Show what exists in the workspace and what is missing.
+
+USAGE
+  workspace status
+
+FLAGS
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace status
+
+NOTES
+  Reports missing items but still exits 0. To fail on them:
+    workspace validate
+
+EXIT CODES
+  0 fine   1 the config is invalid   2 bad usage
+""",
+    "pull": """\
+Pull the latest changes in every cloned repo.
+
+USAGE
+  workspace pull [<section>]
+
+FLAGS
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace pull
+  $ workspace pull toolkits
+
+NOTES
+  <section> is one of code, notebooks, knowledge, or toolkits.
+  Studio is never pulled. Repos not cloned yet are skipped. To clone them:
+    workspace init
+  Keeps going when one repo fails, then exits 1.
+  Needs a network.
+
+EXIT CODES
+  0 fine   1 a pull failed, or the section or config is invalid   2 bad usage
+""",
+    "validate": """\
+Check the config, and that the workspace tree matches it.
+
+USAGE
+  workspace validate
+
+FLAGS
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace validate
+
+NOTES
+  Missing directories, repos, the dotfiles link, or a machine name are errors.
+  Extra org directories under code/ and a stale dotfiles link are warnings.
+  Works offline.
+
+EXIT CODES
+  0 in sync, or warnings only   1 errors found, or no valid config   2 bad usage
+""",
+    "help": """\
+Show help for workspace or one of its commands.
+
+USAGE
+  workspace help [<command>]
+
+FLAGS
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace help
+  $ workspace help pull
+
+EXIT CODES
+  0 fine   2 bad usage
+""",
+}
+
+USAGE = {
+    None: "workspace <command> [args]",
+    "init": "workspace init [--dry-run]",
+    "config": "workspace config [<action>] [<url>]",
+    "status": "workspace status",
+    "pull": "workspace pull [<section>]",
+    "validate": "workspace validate",
+    "help": "workspace help [<command>]",
+}
+
+
+class HelpParser(argparse.ArgumentParser):
+    """An ArgumentParser that prints a hand-written help page instead of argparse's."""
+
+    def __init__(self, *args, help_text=None, **kwargs):
+        self.help_text = help_text
+        super().__init__(*args, **kwargs)
+
+    def format_help(self):
+        return self.help_text if self.help_text is not None else super().format_help()
+
+
+def get_version():
+    try:
+        return metadata.version("workspace-manager")
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def build_parser():
+    parser = HelpParser(prog="workspace", usage=USAGE[None], help_text=HELP[None])
+    parser.add_argument("--version", action="version", version=f"workspace {get_version()}")
+    subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+
+    def add(name):
+        return subparsers.add_parser(name, usage=USAGE[name], help_text=HELP[name])
+
+    init_parser = add("init")
+    init_parser.add_argument("-n", "--dry-run", action="store_true")
+
+    config_parser = add("config")
     config_parser.add_argument(
         "config_action",
         nargs="?",
         default="show",
         choices=["init", "show", "edit", "path", "clone", "download"],
-        help="action to perform (default: show)",
+        metavar="<action>",
     )
-    config_parser.add_argument(
-        "url",
+    config_parser.add_argument("url", nargs="?", metavar="<url>")
+
+    add("status")
+
+    pull_parser = add("pull")
+    pull_parser.add_argument("section", nargs="?", metavar="<section>")
+
+    add("validate")
+
+    help_parser = add("help")
+    help_parser.add_argument(
+        "topic",
         nargs="?",
-        help="URL for clone or download actions",
+        choices=[name for name in HELP if name is not None],
+        metavar="<command>",
     )
 
-    # status
-    subparsers.add_parser(
-        "status",
-        help="Show workspace status",
-        description="Check what exists and what's missing in the workspace.",
-    )
+    return parser, subparsers.choices
 
-    # pull
-    pull_parser = subparsers.add_parser(
-        "pull",
-        help="Pull latest changes for all repos",
-        description="Run git pull in every cloned repo in the workspace.",
-        epilog="""
-examples:
-  workspace pull              # pull all repos
-  workspace pull toolkits     # pull only toolkits repos
-  workspace pull code         # pull only code repos
-""",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    pull_parser.add_argument(
-        "section",
-        nargs="?",
-        help="limit to a specific section (code, notebooks, knowledge, toolkits)",
-    )
 
-    # validate
-    subparsers.add_parser(
-        "validate",
-        help="Validate config and check workspace tree against config",
-        description="Check config.json is valid and the directory tree matches. "
-                    "Errors (exit 1) for missing directories/repos. "
-                    "Warnings (exit 0) for extra directories not in config.",
-    )
-
-    args = parser.parse_args()
+def main(argv=None):
+    parser, commands = build_parser()
+    args = parser.parse_args(argv)
 
     if args.command is None:
         parser.print_help()
+    elif args.command == "help":
+        (commands[args.topic] if args.topic else parser).print_help()
     elif args.command == "init":
         cmd_init(args)
     elif args.command == "config":

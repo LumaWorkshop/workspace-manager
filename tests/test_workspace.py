@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch, call
@@ -866,6 +866,101 @@ class TestErrorHandling(SafeTestCase):
 
             self.assertEqual(ctx.exception.code, 1)
             self.assertIn("unknown section", f.getvalue())
+
+
+
+class TestHelp(SafeTestCase):
+    """Help pages follow the command-line-interface bundle's style guide."""
+
+    LISTING_SECTIONS = {"CORE COMMANDS", "CONFIGURATION", "GETTING STARTED", "FLAGS",
+                        "CREATE A CONFIG", "VIEW AND EDIT"}
+
+    def run_main(self, argv):
+        f = io.StringIO()
+        with redirect_stdout(f), self.assertRaises(SystemExit) as ctx:
+            ws.main(argv)
+        return f.getvalue(), ctx.exception.code
+
+    def listed_names(self, page, sections):
+        """Names in the given sections of a help page, e.g. 'pull' or 'clone'."""
+        names, section = [], None
+        for line in page.splitlines():
+            if line and not line.startswith(" "):
+                section = line
+            elif section in sections and line.startswith("  "):
+                names.append(line.split()[0])
+        return names
+
+    def test_bare_command_prints_top_level_help(self):
+        f = io.StringIO()
+        with redirect_stdout(f):
+            ws.main([])
+        output = f.getvalue()
+        self.assertTrue(output.startswith(ws.TAGLINE))
+        self.assertIn("USAGE\n  workspace <command> [args]\n", output)
+
+    def test_no_argparse_boilerplate(self):
+        for argv in (["--help"], ["pull", "--help"], ["config", "--help"]):
+            output, _ = self.run_main(argv)
+            self.assertNotIn("positional arguments", output)
+            self.assertNotIn("{", output)
+            self.assertNotIn("usage:", output)
+
+    def test_top_level_lists_exactly_the_real_commands(self):
+        _, commands = ws.build_parser()
+        listed = self.listed_names(ws.HELP[None], {"CORE COMMANDS", "CONFIGURATION", "GETTING STARTED"})
+        self.assertEqual(sorted(listed), sorted(commands))
+
+    def test_config_page_lists_exactly_the_real_actions(self):
+        parser, commands = ws.build_parser()
+        action = next(a for a in commands["config"]._actions if a.dest == "config_action")
+        listed = self.listed_names(ws.HELP["config"], {"CREATE A CONFIG", "VIEW AND EDIT"})
+        self.assertEqual(sorted(listed), sorted(action.choices))
+
+    def test_every_command_page_has_usage_and_exit_codes(self):
+        _, commands = ws.build_parser()
+        for name in commands:
+            page = ws.HELP[name]
+            self.assertIn(f"USAGE\n  {ws.USAGE[name]}\n", page, name)
+            self.assertIn("EXIT CODES\n  0 ", page, name)
+            self.assertNotIn("LEARN MORE", page, name)
+
+    def test_descriptions_share_one_column(self):
+        for name, page in ws.HELP.items():
+            columns, section = set(), None
+            for line in page.splitlines():
+                if line and not line.startswith(" "):
+                    section = line
+                elif section in self.LISTING_SECTIONS and line.startswith("  "):
+                    head, _, desc = line[2:].partition("  ")
+                    columns.add(len(line) - len(desc.lstrip()))
+            self.assertEqual(len(columns), 1, f"{name}: description columns {columns}")
+
+    def test_help_command_matches_dash_dash_help(self):
+        _, commands = ws.build_parser()
+        for name in commands:
+            f = io.StringIO()
+            with redirect_stdout(f):
+                ws.main(["help", name])
+            dash_help, code = self.run_main([name, "--help"])
+            self.assertEqual(f.getvalue(), dash_help, name)
+            self.assertEqual(code, 0)
+
+    def test_version(self):
+        output, code = self.run_main(["--version"])
+        self.assertEqual(code, 0)
+        self.assertTrue(output.startswith("workspace "))
+
+    def test_unknown_command_exits_2(self):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
+             self.assertRaises(SystemExit) as ctx:
+            ws.main(["bogus"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_init_short_dry_run_flag(self):
+        parser, _ = ws.build_parser()
+        self.assertTrue(parser.parse_args(["init", "-n"]).dry_run)
+        self.assertTrue(parser.parse_args(["init", "--dry-run"]).dry_run)
 
 
 if __name__ == "__main__":
