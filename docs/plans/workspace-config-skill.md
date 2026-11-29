@@ -44,6 +44,28 @@ Build this phase together with that work, or add `--mode` afterwards.
 `remove` get round-trip tests: config unchanged except for the one entry, and
 the result still validates.
 
+## Phase 1b: workspace move, and remotes for adopted clones
+
+Two CLI changes the skill needs before it can clean anything up.
+
+- **`workspace move [--dry-run] [--json] <from> <to>`**, as
+  [ADR-0012](../decisions/ADR-0012-workspace-move.md) decides:
+  - rename only, refusing to overwrite or to move across disks
+  - both paths inside the workspace
+  - updates the moved repo's `path` in config
+  - logs each move to `~/.local/state/workspace-manager/moves.jsonl`
+  - reports the path-sensitive things it finds (virtual environments,
+    `.envrc`, worktrees, symlinks pointing in, files containing the old path)
+    without fixing them
+  - **Exit codes:** 0 moved (with or without findings), 1 refused (destination
+    exists, or another disk), 2 bad usage or a path outside the workspace
+  - **Tests** cover every refusal, the config update, the log line, and each
+    detection, including a planted defect for each.
+- **Set remotes on existing external clones.** `init` (and `config add`) checks
+  each `external-code` repo that's already on disk and sets its remotes for its
+  mode, changing only what differs. Without this, adopting or moving a repo into
+  `external-code/` leaves it pushable.
+
 ## Phase 2: the plugin and skill v1 (setup)
 
 **Plugin files in this repo.** Confirm the exact layout against the current
@@ -73,6 +95,21 @@ plugins/workspace/
    - Run `workspace scan --json`. Classify each repo by comparing its remote
      owner with `gh api user` and `gh api user/orgs` when `gh` is available, and
      ask the person to confirm.
+   - **Look for the config repo among them.** A repo named like
+     `workspace-config`, or holding a `config.json` that passes
+     `workspace validate`, may be the person's config. Ask, and if it is, print
+     the `workspace config clone <its origin URL>` command. Afterwards, that clone
+     is a duplicate, so don't propose adding it to config.
+   - **Point out every repo with no remote, so none is overlooked.** Config
+     can't record them, and the copy on disk may be the only one. Ask whether the
+     person wants to deal with them now.
+     - **If yes, walk through them:** one at a time when they're few or unlike
+       each other, in batches when they share a pattern (for example, all the
+       local research notebooks).
+     - **For each, offer the choices:** leave it as it is; or create a remote
+       and push (print `gh repo create <name> --private`, `git remote add origin
+       <url>` and `git push -u origin HEAD`, then `workspace config add`).
+     - Never move or change one without a yes.
    - Apply with `workspace config add`, then `workspace validate`, then show
      `workspace init --dry-run`. Offer `workspace init` only after that.
    - **For a repo:** print the `git add`, `git commit` and `git push` commands
@@ -97,9 +134,22 @@ no outward command ran.
 - **Drift report:** `scan` for repos not in config, plus `validate` for entries
   missing on disk.
 - **Add, remove and edit machines,** through `workspace` commands.
-- **Layout migrations,** after ADR-0005 and ADR-0007 are implemented: list every
-  folder move and config change, show it as a dry run, apply it with `mv` after a
-  yes, validate, then print the config repo commit.
+- **Cleanup and layout migrations,** through `workspace move` only (ADR-0012):
+  - **Plan:** propose the moves the layout ADRs call for, as a table grouped by
+    kind (for example `code/third-party/*` into `external-code/`), and nothing
+    more. Moving costs something, so don't reorganize for its own sake.
+  - **Check:** run `workspace move --dry-run --json` for each, and show every
+    finding before asking.
+  - **Apply:** move only the groups the person approves, then run
+    `workspace validate`.
+  - **After each move, handle the agent's own path-keyed state** using the old
+    and new absolute paths from the move record, following that tool's current
+    documentation. For Claude Code, say where the old sessions and memory are;
+    offer to *copy* memory only once the new location has been checked, not
+    guessed; and never run `claude purge`. The CLI does none of this.
+  - **Finish:** print the config repo commit.
+  - **Things it can't place stay where they are.** There's no review folder
+    (ADR-0011).
 - **Offer to run outward commands,** with a confirmation, alongside printing
   them, once v1 has been in use long enough (ADR-0009, *Revisit When*).
 
