@@ -82,6 +82,7 @@ Update later with `uv tool upgrade workspace-manager`.
 | `workspace config add <url>` | Add a repo; the path comes from `--path`, a matching clone already on disk, or `external-code/<name>` with `--mode` |
 | `workspace config remove <path>` | Remove a repo from config (files on disk are kept) |
 | `workspace scan` | List git repos in the workspace that config doesn't list |
+| `workspace move <from> <to>` | Move a folder safely: never overwrites, copies between disks, or deletes; refuses until `--force` when something remembers the old path; logs every move ([ADR-0012](docs/decisions/ADR-0012-workspace-move.md)) |
 | &nbsp; | |
 | **Workspace** | |
 | `workspace init` | Create directory tree and clone repos (requires config) |

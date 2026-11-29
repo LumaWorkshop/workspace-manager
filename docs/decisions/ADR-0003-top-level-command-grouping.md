@@ -34,6 +34,9 @@ CONFIGURATION
   config              Create, show, and edit the config
   scan                Find repos in the workspace that the config doesn't list
 
+REORGANIZE
+  move                Move a folder in the workspace, safely
+
 GETTING STARTED
   init                Create the directory tree and clone repos
   help                Show help for a command
@@ -45,6 +48,9 @@ Inside `config --help`, the actions are split into CREATE A CONFIG (`init`,
 
 **`scan` sits with `config`** because what it finds is what's missing from the
 config. It's run when adopting the tool or tidying up, not in the weekly loop.
+
+**`move` gets a group of its own** because it's a different kind of act: it
+changes the workspace itself, and it's rare and deliberate.
 
 ## Why
 
