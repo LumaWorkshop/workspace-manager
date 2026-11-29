@@ -1483,7 +1483,9 @@ class TestScan(ConfigFileTestCase):
         self.write({"machine": "m", "workspace_root": str(self.root),
                     "code": {"orgs": ["personal"], "repos": [{"url": "u", "path": "code/personal/known"}]}})
         for path in ["code/personal/known", "code/personal/new", "external-code/lib",
-                     "notebooks/no-remote", "code/personal/new/vendor/nested",
+                     "notebooks/no-remote",
+                     # a repo inside a repo, shallow enough that only stopping at the outer repo hides it
+                     "external-code/lib/plugins/nested",
                      "code/.hidden/repo", "code/a/b/c/too-deep", "studio/productions/film"]:
             self.clone_on_disk(path)
         self.remotes = {str(self.root / "code/personal/new"): "git@x:you/new.git",
