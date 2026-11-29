@@ -1,4 +1,4 @@
-"""Tests for the workspace script.
+"""Tests for the workspace CLI.
 
 Uses tempfile directories and mocks to avoid touching the real filesystem.
 
@@ -9,15 +9,16 @@ SAFETY ARCHITECTURE:
   2. subprocess.run is replaced with a MagicMock — no test can ever run
      real shell commands (git clone, etc.) unless it explicitly patches
      subprocess.run with its own mock
-  3. Individual tests that call cmd_init must ALSO patch PROJECT_ROOT,
-     CONFIG_DIR, and CONFIG_FILE to point inside a temp directory
+  3. CONFIG_DIR, CONFIG_FILE, and ENV_FILE are redirected to an empty temp
+     directory, so no test can read or write the user's real config
+     (~/.config/workspace). Tests that need config patch these themselves.
+  4. Individual tests that call cmd_init must ALSO patch CONFIG_DIR and
+     CONFIG_FILE to point inside a temp directory
 
   These guards are removed in tearDownModule(). If a test needs real
   subprocess.run (it shouldn't), it must explicitly opt in.
 """
 
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -31,15 +32,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch, call
 
-# Import the workspace script as a module (it has no .py extension)
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "bin" / "workspace"
-loader = importlib.machinery.SourceFileLoader("workspace", str(SCRIPT_PATH))
-spec = importlib.util.spec_from_loader("workspace", loader)
-ws = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ws)
+from workspace import cli as ws
 
-# Store the real PROJECT_ROOT so we can verify tests never touch it
-REAL_PROJECT_ROOT = ws.PROJECT_ROOT
+# Store the real project root and config dir so we can verify tests never touch them
+REAL_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+REAL_CONFIG_DIR = ws.CONFIG_DIR
 REAL_WORKSPACE_ROOT = REAL_PROJECT_ROOT.parent.parent.parent  # ~/Workspace
 
 # ---------------------------------------------------------------------------
@@ -48,6 +45,7 @@ REAL_WORKSPACE_ROOT = REAL_PROJECT_ROOT.parent.parent.parent  # ~/Workspace
 _original_shutil_move = shutil.move
 _original_subprocess_run = subprocess.run
 _global_patches = []
+_guard_config_dir = None
 
 
 def safe_shutil_move(src, dst):
@@ -73,9 +71,15 @@ def safe_subprocess_run(*args, **kwargs):
 
 def setUpModule():
     """Install global safety guards before any test runs."""
+    global _guard_config_dir
+    _guard_config_dir = TemporaryDirectory()
+    guard_config = Path(_guard_config_dir.name) / "workspace"
     _global_patches.extend([
         patch.object(shutil, "move", side_effect=safe_shutil_move),
         patch.object(subprocess, "run", side_effect=safe_subprocess_run),
+        patch.object(ws, "CONFIG_DIR", guard_config),
+        patch.object(ws, "CONFIG_FILE", guard_config / "config.json"),
+        patch.object(ws, "ENV_FILE", guard_config / ".env"),
     ])
     for p in _global_patches:
         p.start()
@@ -86,6 +90,7 @@ def tearDownModule():
     for p in reversed(_global_patches):
         p.stop()
     _global_patches.clear()
+    _guard_config_dir.cleanup()
 
 
 def make_config(tmpdir, **overrides):
@@ -146,8 +151,7 @@ def setup_config(tmpdir, config):
 def patch_for_init(tmpdir, config):
     """Return a context manager that patches module globals for cmd_init tests.
 
-    Patches PROJECT_ROOT, CONFIG_DIR, and CONFIG_FILE to point inside the
-    temp directory. Global guards (setUpModule) handle shutil.move and
+    Patches CONFIG_DIR and CONFIG_FILE to point inside the temp directory. Global guards (setUpModule) handle shutil.move and
     subprocess.run safety.
     """
     workspace_root = Path(tmpdir)
@@ -159,13 +163,9 @@ def patch_for_init(tmpdir, config):
             self.patches = [
                 patch.object(ws, "CONFIG_DIR", config_dir),
                 patch.object(ws, "CONFIG_FILE", config_file),
-                patch.object(ws, "PROJECT_ROOT", workspace_root / "code/lumaworkshop/workspace-manager"),
             ]
             for p in self.patches:
                 p.__enter__()
-            # Pre-create the expected repo path so it doesn't try to move
-            repo_dir = workspace_root / "code" / "lumaworkshop" / "workspace-manager"
-            repo_dir.mkdir(parents=True, exist_ok=True)
             return self
 
         def __exit__(self, *args):
@@ -203,11 +203,34 @@ class TestSafety(SafeTestCase):
             self.assertTrue(dst.exists())
             self.assertFalse(src.exists())
 
+    def test_config_paths_redirected_away_from_real_config(self):
+        """Module config paths should never point at the user's real config during tests."""
+        for path in (ws.CONFIG_DIR, ws.CONFIG_FILE, ws.ENV_FILE):
+            self.assertFalse(
+                str(path).startswith(str(REAL_CONFIG_DIR)),
+                f"{path} points at the real config dir",
+            )
+
     def test_subprocess_run_blocks_unpatched(self):
         """subprocess.run should raise if called without a test-level mock."""
         with self.assertRaises(RuntimeError) as ctx:
             subprocess.run(["echo", "hello"])
         self.assertIn("TEST SAFETY", str(ctx.exception))
+
+
+class TestDefaultConfigDir(SafeTestCase):
+    def test_uses_xdg_config_home(self):
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/xdg"}):
+            self.assertEqual(ws.default_config_dir(), Path("/tmp/xdg/workspace"))
+
+    def test_falls_back_to_dot_config(self):
+        env = {k: v for k, v in os.environ.items() if k != "XDG_CONFIG_HOME"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(ws.default_config_dir(), Path.home() / ".config" / "workspace")
+
+    def test_ignores_relative_xdg_config_home(self):
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative/dir"}):
+            self.assertEqual(ws.default_config_dir(), Path.home() / ".config" / "workspace")
 
 
 class TestGetWorkspaceRoot(SafeTestCase):
@@ -418,7 +441,7 @@ class TestDryRun(SafeTestCase):
                 ws.cmd_init(args)
 
             existing = set(p.name for p in workspace_root.iterdir())
-            self.assertEqual(existing, {"code", "config"})
+            self.assertEqual(existing, {"config"})
 
 
 class TestConfigInit(SafeTestCase):
@@ -441,6 +464,20 @@ class TestConfigInit(SafeTestCase):
             self.assertTrue(config_file.exists())
             data = json.loads(config_file.read_text())
             self.assertEqual(data["machine"], "example")
+
+    def test_config_init_uses_packaged_example(self):
+        """The example template ships inside the package and is valid JSON."""
+        with TemporaryDirectory() as tmpdir:
+            config_dir = Path(tmpdir) / "workspace"
+            args = MagicMock(config_action="init", url=None)
+
+            with patch.object(ws, "CONFIG_DIR", config_dir), \
+                 patch.object(ws, "CONFIG_FILE", config_dir / "config.json"), \
+                 redirect_stdout(io.StringIO()):
+                ws.cmd_config(args)
+
+            data = json.loads((config_dir / "config.json").read_text())
+            self.assertIn("workspace_root", data)
 
     def test_config_init_refuses_if_exists(self):
         with TemporaryDirectory() as tmpdir:

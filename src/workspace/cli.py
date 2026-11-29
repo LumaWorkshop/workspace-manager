@@ -1,24 +1,28 @@
-#!/usr/bin/env python3
 """Workspace manager — bootstrap and maintain ~/Workspace/ across machines."""
 
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import urllib.request
 import urllib.error
+from importlib import resources
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = SCRIPT_DIR.parent
-CONFIG_DIR = PROJECT_ROOT / "config"
+def default_config_dir():
+    """Config lives in $XDG_CONFIG_HOME/workspace, falling back to ~/.config/workspace."""
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if base and Path(base).is_absolute():
+        return Path(base) / "workspace"
+    return Path.home() / ".config" / "workspace"
+
+
+CONFIG_DIR = default_config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
-ENV_FILE = PROJECT_ROOT / ".env"
-CONFIG_EXAMPLE = PROJECT_ROOT / "templates" / "config.example.json"
+ENV_FILE = CONFIG_DIR / ".env"
+CONFIG_EXAMPLE = resources.files("workspace") / "config.example.json"
 DEFAULT_WORKSPACE_ROOT = Path.home() / "Workspace"
-EXPECTED_REPO_PATH = "code/lumaworkshop/workspace-manager"
 
 # Top-level directories that are always created (unless skipped by machine config)
 TOP_LEVEL_DIRS = ["code", "notebooks", "studio", "knowledge", "toolkits"]
@@ -27,7 +31,7 @@ TOP_LEVEL_DIRS = ["code", "notebooks", "studio", "knowledge", "toolkits"]
 def load_config():
     if not CONFIG_FILE.exists():
         print(f"Error: {CONFIG_FILE} not found.")
-        print(f"Run './bin/workspace config init' to set up config first.")
+        print(f"Run 'workspace config init' to set up config first.")
         sys.exit(1)
     try:
         with open(CONFIG_FILE) as f:
@@ -91,14 +95,12 @@ def download_url(url, dest):
 
 def cmd_init(args):
     """Initialize the workspace: create directory tree and clone repos. Requires config to exist."""
-    global PROJECT_ROOT, CONFIG_DIR, CONFIG_FILE, CONFIG_EXAMPLE
-
     if not CONFIG_FILE.exists():
         print(f"Error: no config found at {CONFIG_FILE}")
         print(f"Set up config first:")
-        print(f"  ./bin/workspace config init                          # copy from example template")
-        print(f"  ./bin/workspace config clone <git-url>               # clone a private config repo")
-        print(f"  ./bin/workspace config download <url>                # download a config file")
+        print(f"  workspace config init                          # copy from example template")
+        print(f"  workspace config clone <git-url>               # clone a private config repo")
+        print(f"  workspace config download <url>                # download a config file")
         sys.exit(1)
 
     config = load_config()
@@ -106,25 +108,7 @@ def cmd_init(args):
     machine_config = get_machine_config(config)
     skip_dirs = set(machine_config.get("skip", []))
 
-    # Step 1: Move this repo to the right place if needed
-    expected_path = workspace_root / EXPECTED_REPO_PATH
-    if PROJECT_ROOT != expected_path:
-        print(f"This repo is at: {PROJECT_ROOT}")
-        print(f"Expected:        {expected_path}")
-        if args.dry_run:
-            print(f"  [dry-run] Would move repo to {expected_path}")
-        else:
-            print(f"  Moving repo to {expected_path}...")
-            expected_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(PROJECT_ROOT), str(expected_path))
-            print(f"  Moved.")
-            # Update paths to new location so the rest of init continues
-            PROJECT_ROOT = expected_path
-            CONFIG_DIR = PROJECT_ROOT / "config"
-            CONFIG_FILE = CONFIG_DIR / "config.json"
-            CONFIG_EXAMPLE = PROJECT_ROOT / "templates" / "config.example.json"
-
-    # Step 2: Create top-level directories
+    # Step 1: Create top-level directories
     print(f"Workspace root: {workspace_root}")
     for d in TOP_LEVEL_DIRS:
         if d in skip_dirs:
@@ -140,7 +124,7 @@ def cmd_init(args):
                 dir_path.mkdir(parents=True, exist_ok=True)
                 print(f"  Created {d}/")
 
-    # Step 3: Create org directories under code/
+    # Step 2: Create org directories under code/
     if "code" not in skip_dirs:
         orgs = config.get("code", {}).get("orgs", [])
         code_orgs_filter = machine_config.get("code_orgs")
@@ -158,7 +142,7 @@ def cmd_init(args):
                     org_path.mkdir(parents=True, exist_ok=True)
                     print(f"  Created code/{org}/")
 
-    # Step 4: Create studio category directories
+    # Step 3: Create studio category directories
     if "studio" not in skip_dirs:
         categories = config.get("studio", {}).get("categories", [])
         for cat in categories:
@@ -172,7 +156,7 @@ def cmd_init(args):
                     cat_path.mkdir(parents=True, exist_ok=True)
                     print(f"  Created studio/{cat}/")
 
-    # Step 5: Create dotfiles symlink
+    # Step 4: Create dotfiles symlink
     dotfiles_target_str = config.get("dotfiles", "~/.local/share/chezmoi")
     dotfiles_target = Path(dotfiles_target_str).expanduser()
     dotfiles_link = workspace_root / "dotfiles"
@@ -187,22 +171,7 @@ def cmd_init(args):
     else:
         print(f"  Skipping dotfiles symlink ({dotfiles_target} not found)")
 
-    # Step 6: Symlink workspace command to PATH
-    bin_link_path = config.get("bin_link")
-    if bin_link_path:
-        bin_link = Path(bin_link_path).expanduser()
-        bin_target = PROJECT_ROOT / "bin" / "workspace"
-        if bin_link.exists() or bin_link.is_symlink():
-            print(f"  workspace command symlink exists")
-        else:
-            if args.dry_run:
-                print(f"  [dry-run] Would symlink {bin_link} -> {bin_target}")
-            else:
-                bin_link.parent.mkdir(parents=True, exist_ok=True)
-                bin_link.symlink_to(bin_target)
-                print(f"  Symlinked {bin_link} -> {bin_target}")
-
-    # Step 7: Clone repos
+    # Step 5: Clone repos
     if not args.dry_run:
         print()
     clone_repos(config, workspace_root, skip_dirs, machine_config, args.dry_run)
@@ -260,26 +229,26 @@ def cmd_config(args):
         if CONFIG_FILE.exists():
             print(f"Config already exists at {CONFIG_FILE}")
             return
-        if CONFIG_EXAMPLE.exists():
+        if CONFIG_EXAMPLE.is_file():
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            shutil.copy(str(CONFIG_EXAMPLE), str(CONFIG_FILE))
+            CONFIG_FILE.write_text(CONFIG_EXAMPLE.read_text())
             print(f"Created {CONFIG_FILE} from example template.")
             print(f"Edit it with your repos and machine name:")
-            print(f"  ./bin/workspace config edit")
+            print(f"  workspace config edit")
         else:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             print(f"No example template found.")
             print(f"Add a config.json to {CONFIG_DIR} manually.")
     elif args.config_action == "show":
         if not CONFIG_FILE.exists():
-            print(f"No config found. Run './bin/workspace config init' to set up.")
+            print(f"No config found. Run 'workspace config init' to set up.")
             return
         with open(CONFIG_FILE) as f:
             print(f.read())
     elif args.config_action == "edit":
         editor = os.environ.get("EDITOR", "vim")
         if not CONFIG_FILE.exists():
-            print(f"No config found. Run './bin/workspace config init' to set up.")
+            print(f"No config found. Run 'workspace config init' to set up.")
             return
         subprocess.run([editor, str(CONFIG_FILE)])
     elif args.config_action == "path":
@@ -287,7 +256,7 @@ def cmd_config(args):
     elif args.config_action == "clone":
         if not args.url:
             print("Error: provide a repo URL.")
-            print("  ./bin/workspace config clone <url>")
+            print("  workspace config clone <url>")
             return
         if CONFIG_DIR.exists():
             print(f"Config directory already exists at {CONFIG_DIR}")
@@ -306,7 +275,7 @@ def cmd_config(args):
     elif args.config_action == "download":
         if not args.url:
             print("Error: provide a URL to a config.json file.")
-            print("  ./bin/workspace config download <url>")
+            print("  workspace config download <url>")
             return
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         if CONFIG_FILE.exists():
@@ -332,7 +301,7 @@ def cmd_config(args):
 def cmd_pull(args):
     """Pull latest changes for all repos in the workspace."""
     if not CONFIG_FILE.exists():
-        print("No config found. Run './bin/workspace config init' to set up.")
+        print("No config found. Run 'workspace config init' to set up.")
         return
 
     config = load_config()
@@ -393,7 +362,7 @@ def cmd_pull(args):
 def cmd_validate(args):
     """Validate config and check workspace tree against config."""
     if not CONFIG_FILE.exists():
-        print("No config found. Run './bin/workspace config init' to set up.")
+        print("No config found. Run 'workspace config init' to set up.")
         sys.exit(1)
 
     # Config validation
@@ -461,17 +430,6 @@ def cmd_validate(args):
     elif not dotfiles_link.exists():
         errors.append(f"Missing dotfiles symlink")
 
-    bin_link_path = config.get("bin_link")
-    if bin_link_path:
-        bin_link = Path(bin_link_path).expanduser()
-        bin_target = PROJECT_ROOT / "bin" / "workspace"
-        if bin_link.is_symlink():
-            actual = Path(os.readlink(str(bin_link)))
-            if actual != bin_target:
-                warnings.append(f"Stale symlink: {bin_link} -> {actual} (expected {bin_target})")
-        elif not bin_link.exists():
-            errors.append(f"Missing bin_link symlink: {bin_link}")
-
     # Check for extra directories not in config (warnings only)
     for d in TOP_LEVEL_DIRS:
         if d in skip_dirs:
@@ -504,7 +462,7 @@ def cmd_validate(args):
 def cmd_status(args):
     """Show workspace status: what exists, what's missing."""
     if not CONFIG_FILE.exists():
-        print("No config found. Run './bin/workspace config init' to set up.")
+        print("No config found. Run 'workspace config init' to set up.")
         return
 
     config = load_config()
@@ -550,13 +508,13 @@ def main():
         description="Bootstrap and maintain ~/Workspace/ across machines.",
         epilog="""
 getting started:
-  1. ./bin/workspace config init          # set up config from template
-  2. ./bin/workspace config edit          # customize with your repos
-  3. ./bin/workspace init                 # create directories and clone repos
+  1. workspace config init          # set up config from template
+  2. workspace config edit          # customize with your repos
+  3. workspace init                 # create directories and clone repos
 
 or use a private config repo:
-  1. ./bin/workspace config clone <url>   # clone your config repo
-  2. ./bin/workspace init                 # create directories and clone repos
+  1. workspace config clone <url>   # clone your config repo
+  2. workspace init                 # create directories and clone repos
 """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -570,8 +528,8 @@ or use a private config repo:
                     "Requires config to exist — run 'workspace config init' first.",
         epilog="""
 examples:
-  ./bin/workspace init
-  ./bin/workspace init --dry-run
+  workspace init
+  workspace init --dry-run
 """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -591,14 +549,14 @@ actions:
   show (default)  print config.json to stdout
   edit            open config.json in $EDITOR
   path            print the config directory path
-  clone <url>     git clone a config repo into config/
+  clone <url>     git clone a config repo into the config directory
   download <url>  download a config.json from a URL
 
 examples:
-  ./bin/workspace config init
-  ./bin/workspace config edit
-  ./bin/workspace config clone git@github.com:you/workspace-configs.git
-  ./bin/workspace config download https://raw.githubusercontent.com/you/configs/main/macbook.json
+  workspace config init
+  workspace config edit
+  workspace config clone git@github.com:you/workspace-configs.git
+  workspace config download https://raw.githubusercontent.com/you/configs/main/macbook.json
 """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -629,9 +587,9 @@ examples:
         description="Run git pull in every cloned repo in the workspace.",
         epilog="""
 examples:
-  ./bin/workspace pull              # pull all repos
-  ./bin/workspace pull toolkits     # pull only toolkits repos
-  ./bin/workspace pull code         # pull only code repos
+  workspace pull              # pull all repos
+  workspace pull toolkits     # pull only toolkits repos
+  workspace pull code         # pull only code repos
 """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
