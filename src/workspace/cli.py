@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Workspace manager — bootstrap and maintain ~/Workspace/ across machines."""
 
 import argparse
@@ -11,12 +10,12 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = SCRIPT_DIR.parent
+PACKAGE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = PACKAGE_DIR.parent.parent
 CONFIG_DIR = PROJECT_ROOT / "config"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 ENV_FILE = PROJECT_ROOT / ".env"
-CONFIG_EXAMPLE = PROJECT_ROOT / "templates" / "config.example.json"
+CONFIG_EXAMPLE = PACKAGE_DIR / "config.example.json"
 DEFAULT_WORKSPACE_ROOT = Path.home() / "Workspace"
 EXPECTED_REPO_PATH = "code/lumaworkshop/workspace-manager"
 
@@ -122,7 +121,7 @@ def cmd_init(args):
             PROJECT_ROOT = expected_path
             CONFIG_DIR = PROJECT_ROOT / "config"
             CONFIG_FILE = CONFIG_DIR / "config.json"
-            CONFIG_EXAMPLE = PROJECT_ROOT / "templates" / "config.example.json"
+            CONFIG_EXAMPLE = PACKAGE_DIR / "config.example.json"
 
     # Step 2: Create top-level directories
     print(f"Workspace root: {workspace_root}")
@@ -191,7 +190,7 @@ def cmd_init(args):
     bin_link_path = config.get("bin_link")
     if bin_link_path:
         bin_link = Path(bin_link_path).expanduser()
-        bin_target = PROJECT_ROOT / "bin" / "workspace"
+        bin_target = Path(sys.argv[0]).resolve()
         if bin_link.exists() or bin_link.is_symlink():
             print(f"  workspace command symlink exists")
         else:
@@ -464,7 +463,7 @@ def cmd_validate(args):
     bin_link_path = config.get("bin_link")
     if bin_link_path:
         bin_link = Path(bin_link_path).expanduser()
-        bin_target = PROJECT_ROOT / "bin" / "workspace"
+        bin_target = Path(sys.argv[0]).resolve()
         if bin_link.is_symlink():
             actual = Path(os.readlink(str(bin_link)))
             if actual != bin_target:

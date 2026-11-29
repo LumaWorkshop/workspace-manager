@@ -1,0 +1,18 @@
+[project]
+name = "workspace-manager"
+version = "0.1.0"
+description = "Bootstrap and maintain ~/Workspace/ across machines."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+workspace = "workspace.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.8,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "workspace"

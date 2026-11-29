@@ -1,4 +1,4 @@
-"""Tests for the workspace script.
+"""Tests for the workspace CLI.
 
 Uses tempfile directories and mocks to avoid touching the real filesystem.
 
@@ -16,8 +16,6 @@ SAFETY ARCHITECTURE:
   subprocess.run (it shouldn't), it must explicitly opt in.
 """
 
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -31,15 +29,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch, call
 
-# Import the workspace script as a module (it has no .py extension)
-SCRIPT_PATH = Path(__file__).resolve().parent.parent / "bin" / "workspace"
-loader = importlib.machinery.SourceFileLoader("workspace", str(SCRIPT_PATH))
-spec = importlib.util.spec_from_loader("workspace", loader)
-ws = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ws)
+from workspace import cli as ws
 
-# Store the real PROJECT_ROOT so we can verify tests never touch it
-REAL_PROJECT_ROOT = ws.PROJECT_ROOT
+# Store the real project root so we can verify tests never touch it
+REAL_PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REAL_WORKSPACE_ROOT = REAL_PROJECT_ROOT.parent.parent.parent  # ~/Workspace
 
 # ---------------------------------------------------------------------------
