@@ -97,7 +97,9 @@ Replace the single `bin_link` string with a list:
 - **Should the target default to `~/.local/bin/<basename>`?** That would shorten most entries to just a source path, since the target is almost always the same pattern.
 - **Python tools could skip this entirely.** Any tool that ships a `pyproject.toml` can be installed with `uv tool install`, same as `workspace`.
 
-## Should the workspace have a top-level scratch/tmp directory?
+## ~~Should the workspace have a top-level scratch/tmp directory?~~ — proposed answer in ADR-0011
+
+> **Proposed:** [ADR-0011](decisions/ADR-0011-scratch.md) (draft) adds one default folder, `scratch/`, for throwaway work. `tmp/` was passed over because nothing deletes the folder automatically, and an `inbox/` for things waiting to be sorted is deferred until it's needed. The original question and candidates are kept below.
 
 A place for unsorted, ephemeral, or throwaway content. Lives inside `~/Workspace/` so it's portable and manageable by scripts (unlike `/tmp` or `~/Downloads`). Reduces friction when starting quick throwaway work or when you don't know where to put something yet.
 

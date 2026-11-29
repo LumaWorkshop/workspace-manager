@@ -42,7 +42,7 @@ That command can't know the maintainer's org and repo names, so read the diff as
 - `pyproject.toml` — package metadata; `[project.scripts]` installs the `workspace` command
 - `src/workspace/cli.py` — the CLI (stdlib only)
 - `src/workspace/config.example.json` — example config, shipped inside the package
-- User config is NOT in the repo: it lives in `~/.config/workspace/` (or `$XDG_CONFIG_HOME/workspace/`), holding `config.json` and `.env` (may be a cloned repo)
+- User config is NOT in the repo: it lives in `~/.config/workspace-manager/` (or `$XDG_CONFIG_HOME/workspace-manager/`), holding `config.json` and `.env` (may be a cloned repo)
 - `tests/test_workspace.py` — unit tests
 - `docs/` — design docs
 
@@ -61,7 +61,7 @@ Run tests: `uv run python -m unittest tests.test_workspace -v`
 Run the CLI from source: `uv run workspace <command>`
 
 Test safety architecture:
-- `setUpModule()` globally patches `shutil.move` and `subprocess.run`, and redirects `CONFIG_DIR`, `CONFIG_FILE`, and `ENV_FILE` to an empty temp dir so tests never touch the real `~/.config/workspace`
+- `setUpModule()` globally patches `shutil.move` and `subprocess.run`, and redirects `CONFIG_DIR`, `CONFIG_FILE`, and `ENV_FILE` to an empty temp dir so tests never touch the real `~/.config/workspace-manager`
 - `safe_shutil_move()` blocks any move from inside `~/Workspace`
 - `safe_subprocess_run()` blocks any unpatched shell command
 - `SafeTestCase.tearDown()` asserts the real project still exists after every test

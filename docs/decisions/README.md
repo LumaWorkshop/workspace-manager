@@ -38,3 +38,5 @@ number it was decided under.
 | [ADR-0008 Each asset collection's storage is configured per machine behind its fixed path](ADR-0008-asset-storage.md) | draft |
 | [ADR-0009 Help with config through a workspace-config skill that drives the CLI](ADR-0009-workspace-config-skill.md) | draft |
 | [ADR-0010 --json output only ever gains fields](ADR-0010-json-output.md) | draft |
+| [ADR-0011 Make scratch/ a default top-level folder for throwaway work](ADR-0011-scratch.md) | draft |
+| [ADR-0012 Move folders only through workspace move, which detects, refuses and logs](ADR-0012-workspace-move.md) | draft |

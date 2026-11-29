@@ -14,11 +14,11 @@ from pathlib import Path
 
 
 def default_config_dir():
-    """Config lives in $XDG_CONFIG_HOME/workspace, falling back to ~/.config/workspace."""
+    """Config lives in $XDG_CONFIG_HOME/workspace-manager, falling back to ~/.config/workspace-manager."""
     base = os.environ.get("XDG_CONFIG_HOME")
     if base and Path(base).is_absolute():
-        return Path(base) / "workspace"
-    return Path.home() / ".config" / "workspace"
+        return Path(base) / "workspace-manager"
+    return Path.home() / ".config" / "workspace-manager"
 
 
 CONFIG_DIR = default_config_dir()
@@ -28,7 +28,7 @@ CONFIG_EXAMPLE = resources.files("workspace") / "config.example.json"
 DEFAULT_WORKSPACE_ROOT = Path.home() / "Workspace"
 
 # Top-level directories that are always created (unless skipped by machine config)
-TOP_LEVEL_DIRS = ["code", "external-code", "notebooks", "studio", "knowledge"]
+TOP_LEVEL_DIRS = ["code", "external-code", "notebooks", "studio", "knowledge", "scratch"]
 
 # Config sections whose repos are cloned and pulled. studio is excluded: large
 # binary assets use Git LFS or cloud storage, not git clone.
@@ -710,14 +710,30 @@ def cmd_scan(args):
         say(f"Every repo in {workspace_root} is in config")
         return
 
+    with_remote = [(p, u) for p, u in found if u]
+    no_remote = [p for p, u in found if not u]
     width = max(len(p) for p, _ in found)
-    for p, u in found:
-        print(f"  {p:{width}}  {u or '(no remote)'}")
+    if with_remote:
+        print("Not in config")
+        for p, u in with_remote:
+            print(f"  {p:{width}}  {u}")
+    if no_remote:
+        if with_remote:
+            print()
+        print("No remote, so config can't record them")
+        for p in no_remote:
+            print(f"  {p}")
     print()
-    say(f"{count(len(found), 'repo')} not in config")
-    say()
-    say("Add one with:")
-    say("  workspace config add <url> --path <path>")
+
+    total = f"{count(len(found), 'repo')} not in config"
+    say(total + (f", {len(no_remote)} with no remote" if no_remote else ""))
+    if with_remote:
+        say()
+        say("Add one with:")
+        say("  workspace config add <url> --path <path>")
+    if no_remote:
+        say()
+        say("A repo with no remote exists only on this disk. Push it to a remote to back it up and add it to config.")
 
 
 def cmd_pull(args):
@@ -1043,7 +1059,7 @@ EXAMPLES
   $ workspace config add https://github.com/someone/some-library.git --mode read
 
 NOTES
-  Config lives in ~/.config/workspace, or $XDG_CONFIG_HOME/workspace if set.
+  Config lives in ~/.config/workspace-manager, or under $XDG_CONFIG_HOME if set.
   The machine name comes from .env in that directory, then $WORKSPACE_MACHINE,
   then "machine" in config.json.
   clone and download refuse if a config is already there; init leaves it alone.
@@ -1146,6 +1162,8 @@ EXAMPLES
 NOTES
   Looks under code/, external-code/, notebooks/, and knowledge/, up to three
   levels deep, and shows each repo's origin URL. Changes nothing.
+  Repos with no remote are listed on their own: config can't record them, and
+  the copy on this disk may be the only one.
   To add a repo it finds:
     workspace config add <url> --path <path>
   The --json output only ever gains fields; existing ones keep their names.
