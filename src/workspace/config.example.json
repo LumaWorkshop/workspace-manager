@@ -7,8 +7,7 @@
       "personal",
       "org-1",
       "org-2",
-      "third-party",
-      "experiments"
+      "third-party"
     ],
     "repos": [
       {
@@ -32,9 +31,11 @@
   "studio": {
     "categories": [
       "productions",
-      "music",
-      "sound-effects",
-      "design",
+      "assets/music",
+      "assets/sound-effects",
+      "assets/luts",
+      "assets/templates",
+      "assets/graphics",
       "video-editor"
     ]
   },

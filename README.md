@@ -34,8 +34,7 @@ Update later with `uv tool upgrade workspace-manager`.
 ├── code/                    # Code you own, grouped by the identity you work under
 │   ├── personal/            #   Personal projects
 │   ├── org-1/               #   Work projects for org-1
-│   ├── org-2/               #   Work projects for org-2
-│   └── experiments/         #   Prototypes, experiments, and labs
+│   └── org-2/               #   Work projects for org-2
 │
 ├── external-code/           # Code other people own — read, contribute to, or use
 │   ├── CLAUDE.md            #   Guard: untrusted code, follow upstream's conventions
@@ -45,7 +44,7 @@ Update later with `uv tool upgrade workspace-manager`.
 │
 ├── knowledge/               # PKM, reference material, and filed documents
 │   ├── second-brain/        #   Primary personal knowledge management
-│   ├── document-vault/      #   Document retreival system
+│   ├── document-vault/      #   Document retrieval system
 │   ├── bytebytego/          #   Example system design reference (read-only)
 │   └── ...                  #   Documents, guides, runbooks, courses, help, etc.
 │
@@ -54,12 +53,16 @@ Update later with `uv tool upgrade workspace-manager`.
 │   └── ...                  #   Health analysis, business strategy, deep-dives, etc.
 │
 ├── studio/                  # Creative production
-│   ├── productions/         #   Video projects
-│   ├── music/               #   Music library
-│   ├── sound-effects/       #   Sound effect libraries
-│   ├── design/              #   Standalone design work (logos, branding, UI mockups)
-│   ├── video-editor/        #   Video editor media cache and proxies
-│   └── ...                  #   Video plugins, LUTs, templates, stock footage, etc.
+│   ├── productions/         #   Everything you make, any medium
+│   │   ├── my-film-2026/    #     A film: its titles use graphics/paper-textures-pack
+│   │   └── brand-refresh/   #     Design work: uses the same graphics collection
+│   ├── assets/              #   Shared material productions reference at fixed paths
+│   │   ├── music/           #     One folder per collection, e.g. epidemic-cinematic-2026/
+│   │   ├── sound-effects/   #     e.g. foley-footsteps-pack/
+│   │   ├── luts/
+│   │   ├── templates/
+│   │   └── graphics/        #     e.g. paper-textures-pack/
+│   └── video-editor/        #   Video editor media cache and proxies
 │
 └── dotfiles -> <symlinked dotfiles path> 
 ```
@@ -158,7 +161,8 @@ The target depth is `Workspace/<grouping>/<project>/`. The only exception is `co
 |---|---|---|
 | `code/<org>/<project>` | 3 | Org grouping maps to how you switch between clients/employers |
 | `notebooks/<project>` | 2 | Flat — no sub-grouping needed |
-| `studio/<category>` or `studio/<category>/<project>` | 2–3 | Categories organize by medium; some (productions/) have sub-projects |
+| `studio/productions/<production>` | 3 | One folder per piece of work, any medium |
+| `studio/assets/<kind>/<collection>` | 4 | The deepest path in the layout, on purpose: productions store it, so it must never change |
 | `knowledge/<item>` | 2 | Flat — PKM, reference material, and documents side by side |
 | `external-code/<repo>` | 2 | Flat — named after the repo; how you use it is a mode in config |
 
@@ -179,7 +183,7 @@ Only the contents inside `code/` vary by machine (your work laptop might only ha
 
 The "who" (org) is a property of code projects and lives one level down inside `code/`. Everything else is grouped by what kind of work it is.
 
-**The one exception is ownership of code.** Code you own and code other people own are split at the top level (`code/` vs `external-code/`), because for code, whose it is changes the git identity, the conventions, what an AI agent is told, and whether it is safe to run. Other people's non-code material still goes by kind of work: references in `knowledge/`, footage and LUTs in `studio/`.
+**The one exception is ownership of code.** Code you own and code other people own are split at the top level (`code/` vs `external-code/`), because for code, whose it is changes the git identity, the conventions, what an AI agent is told, and whether it is safe to run. Other people's non-code material still goes by kind of work: references in `knowledge/`, music, sound effects and LUTs in `studio/assets/`.
 
 ### Tools are installed, not cloned
 
@@ -198,7 +202,6 @@ Per-directory rules for what goes where and how each section is used.
 
 - Code you own, organized by org/context. New repos go under the appropriate org directory.
 - Someone else's repo never goes here, even if you contribute to it — that's `external-code/`.
-- `experiments/` is for prototypes and experiments. When one graduates, move it to the appropriate org. When one dies, delete it.
 - Your own AI tools, shared context, and hook scripts are developed here like any other project. Install tools from here with `uv tool install -e`; reference context and hooks by path.
 
 ### external-code/
@@ -219,9 +222,17 @@ Per-directory rules for what goes where and how each section is used.
 ### studio/
 
 - Organized by medium/category at the first level.
-- `productions/` contains named video projects (e.g., `my-film-2026/`).
-- `design/` is for standalone design work not tied to a specific production.
-- Production-related design assets stay with their production, not in `design/`.
+- Organized by role: `productions/` for what you make, `assets/` for what you reuse, `video-editor/` for cache.
+- `productions/` holds one folder per piece of work, in any medium (e.g., `my-film-2026/`, `brand-refresh/`). Everything made for it lives inside: edits, score, artwork, exports. When the medium isn't obvious from the name, make it so (`film-`, `album-`).
+- `assets/<kind>/<collection>/` holds shared material. The kinds are `music`, `sound-effects`, `luts`, `templates` and `graphics`. A collection is one pack or library as you got it (e.g., `foley-footsteps-pack/`).
+- Asset rules, which keep productions' links from breaking:
+  - Collection names never change once a production uses them. A new version is a new collection (`foley-footsteps-pack-v2/`).
+  - Assets are read-only. Anything you derive from one, like a trimmed music cue, lives in the production.
+  - Productions reference `studio/assets/...` only, never the storage behind it.
+  - Each collection keeps its license file.
+- Stock footage isn't an asset kind yet. It lives in the production that uses it.
+- Fonts and plugins are software. Install them into the system or the editor rather than keeping them in `assets/`.
+- Planned: each collection can be stored locally, on a NAS or external drive (symlinked into place), or in cloud storage, configured per machine ([ADR-0008](docs/decisions/ADR-0008-asset-storage.md)).
 - `video-editor/` holds video editor media cache and proxies.
 - Studio projects are not auto-cloned by the workspace script — they typically use Git LFS, cloud storage, or manual backup due to large binary assets.
 
