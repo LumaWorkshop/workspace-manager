@@ -32,3 +32,5 @@ number it was decided under.
 | [ADR-0002 Messages go to stderr, data to stdout](ADR-0002-messages-on-stderr.md) | draft |
 | [ADR-0003 Group top-level commands by how often they are run](ADR-0003-top-level-command-grouping.md) | draft |
 | [ADR-0004 Keep decisions in docs/decisions/](ADR-0004-decisions-in-docs.md) | draft |
+| [ADR-0005 Keep other people's code in external-code/, apart from yours](ADR-0005-external-code.md) | draft |
+| [ADR-0006 Retire toolkits/ and consume tools through installers](ADR-0006-retire-toolkits.md) | draft |

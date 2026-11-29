@@ -16,20 +16,18 @@ Arguments against:
 - Adds a grouping that doesn't map to an AI context boundary
 - Most experiments are personal anyway
 
-## Should third-party be one bucket?
+## ~~Should third-party be one bucket?~~ — proposed answer in ADR-0005
 
-Contributions to a specific org's ecosystem could live under that org instead of in a generic `third-party/` directory. For example, contributing to a library your Org-1 project depends on might make more sense under `org-1/` where the AI context (conventions, MCP servers) is already configured.
+> **Proposed:** [ADR-0005](decisions/ADR-0005-external-code.md) (draft) moves other people's code out of `code/` into a flat top-level `external-code/`, with `read`, `contrib`, and `use` modes in config instead of separate folders. Forks pushed under a work identity stay in `external-code/` with a per-repo identity; ADR-0005's *Revisit When* says what would move them under `code/<org>/` instead.
 
-Counter-argument: upstream open source projects have their own conventions, not your org's. Keeping them separate avoids inheriting org-level `CLAUDE.md` rules that don't apply. In fact, Claude Code's CLAUDE.md tree walk means a third-party repo under `org-1/` would automatically inherit Org-1 conventions — probably wrong for upstream work.
-
-A possible middle ground: `third-party/` for pure upstream work, but forks-for-work live under the org that needs them.
+The original question: contributions to a specific org's ecosystem could live under that org instead of in a generic `third-party/` directory, where the AI context (conventions, MCP servers) is already configured. The counter-argument, which ADR-0005 adopts: upstream projects have their own conventions, and Claude Code's CLAUDE.md tree walk means a repo under `org-1/` would automatically inherit Org-1 conventions — wrong for upstream work.
 
 ## Multiple AI tools strategy
 
 The design currently assumes Claude Code. What about Cursor (`.cursor/`), Windsurf, Copilot, or future AI tools? Each has its own config format and directory conventions.
 
 The directory hierarchy helps all tools (scoping is universal), but config files are tool-specific. Questions:
-- Should `toolkits/shared-context/` have tool-specific variants (e.g., `typescript-conventions.cursor.md`)?
+- Should shared context modules (e.g., a `code/personal/shared-context/` repo) have tool-specific variants (e.g., `typescript-conventions.cursor.md`)?
 - Or should context modules be tool-agnostic markdown that each tool can consume?
 - How do you avoid maintaining parallel configs (`.claude/settings.json` + `.cursor/settings.json` + ...)?
 
@@ -39,37 +37,38 @@ For now, the layout doesn't need to change — each tool gets its own config dir
 
 AI tools like Claude Code don't cascade `.claude/settings.json` or `.mcp.json` from parent directories. Each project needs its own copy. For an org with 10 projects that all need the same permissions, that's 10 identical files.
 
-A potential solution: keep shared configs in a toolkit repo (e.g., `toolkits/ai-settings/`) and symlink into each project:
+A potential solution: keep shared configs in a repo of your own (e.g., `code/personal/ai-settings/`) and symlink into each project:
 
 ```bash
-ln -s ~/Workspace/toolkits/ai-settings/org-1/settings.json \
+ln -s ~/Workspace/code/personal/ai-settings/org-1/settings.json \
       ~/Workspace/code/org-1/project-a/.claude/settings.json
 
-ln -s ~/Workspace/toolkits/ai-settings/org-1/mcp.json \
+ln -s ~/Workspace/code/personal/ai-settings/org-1/mcp.json \
       ~/Workspace/code/org-1/project-a/.mcp.json
 ```
 
 One source of truth, many projects. The `workspace init` script could automate this if the config specified which settings to symlink per org. Not implemented yet.
 
-## Pinned versions for toolkits
+## Pinned versions for external code in `use` mode
 
-Currently `workspace init` clones the default branch and `workspace pull` pulls latest. There's no way to pin a tool to a specific version. A `ref` field in config would enable this:
+Currently `workspace init` clones the default branch and `workspace pull` pulls latest. That matters most for `external-code/` repos in `use` mode ([ADR-0005](decisions/ADR-0005-external-code.md)), because projects load them by path and get whatever is checked out. There's no way to pin one to a specific version. A `ref` field in config would enable this:
 
 ```json
 {
   "url": "https://github.com/someone/useful-tool.git",
-  "path": "toolkits/useful-tool",
+  "path": "external-code/useful-tool",
+  "mode": "use",
   "ref": "v1.2.0"
 }
 ```
 
-The script would `git checkout` the specified ref after cloning, and `workspace pull` would respect it (pull + checkout ref, or skip pulling pinned repos entirely). Worth building when stability of third-party tools becomes a concern.
+The script would `git checkout` the specified ref after cloning, and `workspace pull` would respect it (pull + checkout ref, or skip pulling pinned repos entirely). Worth building when stability of a `use` repo becomes a concern.
 
 ## Multiple `bin_link` entries in config
 
-> **Update:** the `workspace` command is now installed with `uv tool install`, which puts it on PATH, so the single `bin_link` field was removed. The question below still applies to other tools in `toolkits/` that aren't installable packages.
+> **Update:** the `workspace` command is now installed with `uv tool install`, which puts it on PATH, so the single `bin_link` field was removed. [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (draft) proposes installing every tool that has an installer, so the question below only applies to standalone scripts that don't.
 
-Previously `bin_link` was a single path that symlinked the `workspace` binary. As more standalone tools appear in `toolkits/` (e.g., `placeholder-cli`), each one needs a symlink into `~/.local/bin/`. Doing this manually per machine is fine for one or two tools but doesn't scale.
+Previously `bin_link` was a single path that symlinked the `workspace` binary. As more standalone scripts appear (e.g., a `placeholder` script before it is packaged), each one needs a symlink into `~/.local/bin/`. Doing this manually per machine is fine for one or two tools but doesn't scale.
 
 ### What it could look like
 
@@ -79,12 +78,12 @@ Replace the single `bin_link` string with a list:
 {
   "bin_links": [
     {
-      "source": "code/lumaworkshop/workspace-manager/bin/workspace",
-      "target": "~/.local/bin/workspace"
+      "source": "code/personal/placeholder/bin/placeholder",
+      "target": "~/.local/bin/placeholder"
     },
     {
-      "source": "toolkits/placeholder-cli/bin/placeholder",
-      "target": "~/.local/bin/placeholder"
+      "source": "external-code/someones-script/bin/tool",
+      "target": "~/.local/bin/tool"
     }
   ]
 }
@@ -96,11 +95,11 @@ Replace the single `bin_link` string with a list:
 
 - **When does this earn its keep?** One symlink is trivial. Two is fine. At three or four tools this starts saving real time on new machine setup.
 - **Should the target default to `~/.local/bin/<basename>`?** That would shorten most entries to just a source path, since the target is almost always the same pattern.
-- **Python tools could skip this entirely.** Any toolkit that ships a `pyproject.toml` can be installed with `uv tool install`, same as `workspace`.
+- **Python tools could skip this entirely.** Any tool that ships a `pyproject.toml` can be installed with `uv tool install`, same as `workspace`.
 
 ## Should the workspace have a top-level scratch/tmp directory?
 
-A place for unsorted, ephemeral, or throwaway content. Lives inside `~/Workspace/` so it's portable and manageable by toolkits (unlike `/tmp` or `~/Downloads`). Reduces friction when starting quick throwaway work or when you don't know where to put something yet.
+A place for unsorted, ephemeral, or throwaway content. Lives inside `~/Workspace/` so it's portable and manageable by scripts (unlike `/tmp` or `~/Downloads`). Reduces friction when starting quick throwaway work or when you don't know where to put something yet.
 
 ### Name candidates
 
@@ -127,7 +126,7 @@ This avoids mixing "unsorted stuff" with "stuff actively being worked on." But a
 - Top-level in `~/Workspace/` — a peer of `code/`, `notebooks/`, etc.
 - Flat — no subdirectories, no organization inside it
 - Portable — syncs across machines like any other top-level directory
-- Manageable — toolkits can include scripts to list stale items or prompt cleanup
+- Manageable — scripts can list stale items or prompt cleanup
 
 ## Stale repo detection and archival
 
@@ -139,7 +138,7 @@ Several signals could contribute:
 - **Last commit date** — no commits from you in N months
 - **Last filesystem access** — no recent `git checkout`, `git pull`, or file edits
 - **Branch state** — still on `main` with no local branches (never started real work)
-- **Relationship to other repos** — no other project depends on it (not a toolkit in active use)
+- **Relationship to other repos** — no other project depends on it (not an `external-code/` repo in `use` mode)
 
 A composite staleness score is probably better than any single metric. The threshold should be configurable.
 
