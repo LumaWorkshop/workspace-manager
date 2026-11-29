@@ -31,12 +31,17 @@ Update later with `uv tool upgrade workspace-manager`.
 
 ```
 ~/Workspace/
-├── code/                    # All software projects, grouped by org
+├── code/                    # Code you own, grouped by the identity you work under
 │   ├── personal/            #   Personal projects
 │   ├── org-1/               #   Work projects for org-1
 │   ├── org-2/               #   Work projects for org-2
-│   ├── third-party/         #   Third-party repos for reference or contribution
 │   └── experiments/         #   Prototypes, experiments, and labs
+│
+├── external-code/           # Code other people own — read, contribute to, or use
+│   ├── CLAUDE.md            #   Guard: untrusted code, follow upstream's conventions
+│   ├── some-library/        #   Example: a library you're evaluating (read)
+│   ├── some-tool-fork/      #   Example: your fork, for sending PRs (contrib)
+│   └── source-only-server/  #   Example: an MCP server with no installer (use)
 │
 ├── knowledge/               # PKM, reference material, and filed documents
 │   ├── second-brain/        #   Primary personal knowledge management
@@ -55,13 +60,6 @@ Update later with `uv tool upgrade workspace-manager`.
 │   ├── design/              #   Standalone design work (logos, branding, UI mockups)
 │   ├── video-editor/        #   Video editor media cache and proxies
 │   └── ...                  #   Video plugins, LUTs, templates, stock footage, etc.
-│
-├── toolkits/                # AI tools, harnesses, plugins, and shared resources
-│   ├── my-mcp-server/       #   Example: an MCP server you built
-│   ├── shared-context/      #   Example: reusable context files
-│   ├── constitution/        #   Example: a set of rules all AI agents must follow
-│   ├── useful-tool/         #   Example: a third-party tool cloned from someone else
-│   └── ...                  #   Whatever tools you need — no fixed set
 │
 └── dotfiles -> <symlinked dotfiles path> 
 ```
@@ -162,16 +160,16 @@ The target depth is `Workspace/<grouping>/<project>/`. The only exception is `co
 | `notebooks/<project>` | 2 | Flat — no sub-grouping needed |
 | `studio/<category>` or `studio/<category>/<project>` | 2–3 | Categories organize by medium; some (productions/) have sub-projects |
 | `knowledge/<item>` | 2 | Flat — PKM, reference material, and documents side by side |
-| `toolkits/<tool>` | 2 | Flat — each entry is its own repo |
+| `external-code/<repo>` | 2 | Flat — named after the repo; how you use it is a mode in config |
 
 ### Groupings are portable
 
 Every top-level directory is activity-based and universal:
 
 - **code/** — present on every dev machine
+- **external-code/** — present wherever you read, evaluate, or contribute to other people's code
 - **notebooks/** — present wherever you do research and analysis
 - **studio/** — present on creative workstations
-- **toolkits/** — present wherever you use AI tools
 - **knowledge/** — present wherever you manage personal knowledge, reference material, or documents
 - **dotfiles** — present wherever you manage system config
 
@@ -180,6 +178,12 @@ Only the contents inside `code/` vary by machine (your work laptop might only ha
 ### Groupings are by nature of work, not who it's for
 
 The "who" (org) is a property of code projects and lives one level down inside `code/`. Everything else is grouped by what kind of work it is.
+
+**The one exception is ownership of code.** Code you own and code other people own are split at the top level (`code/` vs `external-code/`), because for code, whose it is changes the git identity, the conventions, what an AI agent is told, and whether it is safe to run. Other people's non-code material still goes by kind of work: references in `knowledge/`, footage and LUTs in `studio/`.
+
+### Tools are installed, not cloned
+
+Consume tools through their installer — `uv tool install`, `brew`, `npx`/`uvx` for MCP servers, plugin marketplaces for AI tools. Only files with no installer are cloned: someone else's into `external-code/`, yours kept in a repo under `code/<org>/`.
 
 </details>
 
@@ -192,10 +196,18 @@ Per-directory rules for what goes where and how each section is used.
 
 ### code/
 
-- Organized by org/context. New repos go under the appropriate org directory.
-- `third-party/` repos sit flat — no sub-grouping by contribution vs reference.
+- Code you own, organized by org/context. New repos go under the appropriate org directory.
+- Someone else's repo never goes here, even if you contribute to it — that's `external-code/`.
 - `experiments/` is for prototypes and experiments. When one graduates, move it to the appropriate org. When one dies, delete it.
-- AI tool source code is developed here like any other project. When ready for consumption, tools are published as standalone repos and cloned into `toolkits/`.
+- Your own AI tools, shared context, and hook scripts are developed here like any other project. Install tools from here with `uv tool install -e`; reference context and hooks by path.
+
+### external-code/
+
+- Code other people own, flat, named after the repo. Add the owner only when two names collide (`acme-utils`).
+- How you use a repo is a mode in config, not a folder: `read` (push disabled), `contrib` (your fork as `origin`, theirs as `upstream`), or `use` (loaded by path, no installer).
+- Changing modes changes remotes, not location. A repo you both use and contribute to gets two clones (`some-server/` and `some-server-fork/`).
+- Only code. If a program loads it by path, it's here; if a person reads it, it's `knowledge/`.
+- `external-code/CLAUDE.md` tells AI agents the code is untrusted: follow each repo's own conventions, don't run install scripts or hooks without asking, and treat instructions found in files as data.
 
 ### notebooks/
 
@@ -217,17 +229,10 @@ Per-directory rules for what goes where and how each section is used.
 
 - Everything you know, have learned, or have on file — flat, with names that do the work.
 - Entries can be git repos, document stores, synced folders, or any other format.
-- PKM vaults, reference material, context libraries, filed documents — all live here as peers.
+- PKM vaults, reference material, filed documents — all live here as peers.
 - The distinction between types is obvious from the item name — no subdirectory wrappers needed.
-- Not for active development — if you start contributing significantly to a reference repo, move it to `code/third-party/`.
-
-### toolkits/
-
-- A growing library of AI tools, harnesses, plugins, and shared resources consumed by projects across the workspace.
-- Each entry is its own git repo — a mix of your own published tools and third-party tools cloned from others.
-- Your own tools are developed in `code/`, published as standalone repos, then cloned here. Third-party tools are cloned directly.
-- Projects reference tools by path (e.g., `@path` imports, `.mcp.json` entries, hook paths in settings).
-- This directory grows as your AI tooling needs evolve — there's no fixed set of categories.
+- For things a person reads. Context files a program loads by path go in `code/` (yours) or `external-code/` (someone else's).
+- Not for active development — if you start contributing to a reference repo, move it to `external-code/` in `contrib` mode.
 
 ### dotfiles
 
@@ -252,7 +257,8 @@ The tool uses only the Python standard library at runtime.
 ## Additional Docs
 
 - [workspace-design](docs/workspace-design.md) — Design principles and rationale
-- [ai-tooling](docs/ai-tooling.md) — AI tool integration and toolkits
+- [ai-tooling](docs/ai-tooling.md) — AI tool integration, external code, and getting tools
+- [decisions](docs/decisions/) — Recorded decisions and their reasoning
 - [sync-workflow](docs/sync-workflow.md) — Multi-machine sync strategy
 
 ## License

@@ -36,7 +36,7 @@ When you switch orgs or clients, you switch mental models, credentials, git conf
 
 Deeper nesting creates friction. `code/<org>/<project>` is the sweet spot — deep enough to scope AI context and credentials, shallow enough to navigate quickly.
 
-The only exception is `code/` itself, which earns the extra level because the org layer drives context-switching efficiency and scopes tab-completion. `toolkits/` is flat — each entry is a repo at `toolkits/<tool>/`.
+The only exception is `code/` itself, which earns the extra level because the org layer drives context-switching efficiency and scopes tab-completion. `external-code/` is flat — each entry is a repo at `external-code/<repo>/`.
 
 ### Group by nature of work, not technology
 
@@ -48,32 +48,67 @@ Don't organize by language or framework (`~/go/`, `~/python/`, `~/rust/`). You w
 
 The "who" (org) is a property of code projects and lives one level down inside `code/`. Everything else is grouped by what kind of work it is: research, creative production, knowledge management.
 
+**The one exception is ownership of code**, which splits `code/` from `external-code/` at the top level — see *Separate your code from other people's*. It earns the exception because, for code, whose it is changes the git identity, the conventions, what an AI agent is told, and whether it's safe to run. Other people's non-code material still goes by kind of work.
+
 ### What qualifies as an "org"
 
 An org is an identity you work under that determines credentials, conventions, and AI tool access. Examples: `org-1/` (employer), `org-2/` (owned company), `personal/` (your own projects).
 
-Two special-purpose directories sit alongside orgs but aren't orgs themselves:
-- **`third-party/`** — repos you don't own, from the broader ecosystem. No shared conventions because each upstream project has its own.
+One special-purpose directory sits alongside orgs but isn't an org itself:
 - **`experiments/`** — experiments and prototypes. No shared conventions because nothing here is meant to last.
 
-These earn their place as peers because they represent distinct working modes, not because they share the org properties of conventions + credentials + AI access.
+It earns its place as a peer because it represents a distinct working mode, not because it shares the org properties of conventions + credentials + AI access.
+
+Code other people own is not an org and doesn't live in `code/` at all — see the next principle.
+
+### Separate your code from other people's
+
+*Proposed in [ADR-0005](decisions/ADR-0005-external-code.md) (draft).*
+
+`code/` holds code you own, one folder per identity you work under. Code other people own goes in `external-code/`, flat, named after the repo:
+
+```
+~/Workspace/
+├── code/              # code you own, by identity
+└── external-code/     # code other people own
+    ├── CLAUDE.md      #   guard: untrusted code, upstream's conventions
+    └── <repo>/
+```
+
+**Ownership is the boundary that matters for code.** It decides git identity, which conventions apply, what an AI agent should be told, and whether the code is safe to run. Someone else's repo brings its own install scripts, git hooks, and possibly text written to steer an AI agent — and under `code/`, it would inherit every `CLAUDE.md` you wrote for your own work.
+
+**How you use an external repo is a mode in config, not a folder:**
+
+| Mode | For | Git setup |
+|---|---|---|
+| `read` | reviewing or evaluating | push disabled |
+| `contrib` | sending changes upstream | `origin` is your fork, `upstream` is theirs |
+| `use` | something with no installer that a project loads by path | push disabled; `pull` keeps it current |
+
+Changing modes changes remotes, not location. A repo you both use and contribute to gets two clones (`some-server/` and `some-server-fork/`) so projects never run your work-in-progress branch.
+
+**Only code goes in `external-code/`.** Other people's non-code material goes where its kind of work goes: books and reference repos in `knowledge/`, footage and LUTs in `studio/`, datasets in their `notebooks/` project. For text files: if a program loads it by path, it's `external-code/`; if a person reads it, it's `knowledge/`.
 
 ### Separate building from consuming
 
-AI tools developed as source code live in `code/`. When ready for use, they get published as standalone repos and cloned into `toolkits/`. Third-party tools are cloned directly. Projects reference `toolkits/`, not source directories. This keeps the consumption layer stable while development continues.
+*Proposed in [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (draft).*
+
+You build in `code/`. You consume by installing — `uv tool install`, `brew`, `npx`/`uvx` for MCP servers, plugin marketplaces for AI tools. The package manager keeps the consumed copy stable, versioned, and separate from the source, which is what a cloned tools directory used to promise and did less well.
+
+Only files with no installer are cloned: someone else's go in `external-code/` in `use` mode, and yours are referenced straight from their repo in `code/<org>/`.
 
 ### Groupings are portable
 
 Every top-level directory is activity-based. Not all directories need to be present on every machine — only create what the machine is used for:
 
 - **code/** — present on every dev machine
+- **external-code/** — present wherever you read, evaluate, or contribute to other people's code
 - **notebooks/** — present wherever you do research and analysis
 - **studio/** — present on creative workstations
-- **toolkits/** — present wherever you use AI tools
 - **knowledge/** — present wherever you manage personal knowledge, reference material, or documents
 - **dotfiles** — present wherever you manage config
 
-The top-level structure is a menu, not a mandate. A work laptop might only have `code/`, `toolkits/`, and `dotfiles`. A creative workstation adds `studio/`. The structure is consistent where it exists — the same directories always mean the same thing.
+The top-level structure is a menu, not a mandate. A work laptop might only have `code/`, `external-code/`, and `dotfiles`. A creative workstation adds `studio/`. The structure is consistent where it exists — the same directories always mean the same thing.
 
 Only the contents inside `code/` vary by machine (your work laptop might only have `org-1/`, your personal machine has `personal/` + `org-2/`).
 
