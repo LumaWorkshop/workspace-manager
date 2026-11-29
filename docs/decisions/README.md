@@ -34,3 +34,5 @@ number it was decided under.
 | [ADR-0004 Keep decisions in docs/decisions/](ADR-0004-decisions-in-docs.md) | draft |
 | [ADR-0005 Keep other people's code in external-code/, apart from yours](ADR-0005-external-code.md) | draft |
 | [ADR-0006 Retire toolkits/ and consume tools through installers](ADR-0006-retire-toolkits.md) | draft |
+| [ADR-0007 Organize studio/ by role, with shared assets at paths that never change](ADR-0007-studio-assets.md) | draft |
+| [ADR-0008 Each asset collection's storage is configured per machine behind its fixed path](ADR-0008-asset-storage.md) | draft |
