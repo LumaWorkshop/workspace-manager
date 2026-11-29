@@ -44,10 +44,6 @@
       {
         "url": "git@github.com:you/second-brain.git",
         "path": "knowledge/second-brain"
-      },
-      {
-        "url": "https://github.com/bytebytego/system-design.git",
-        "path": "knowledge/bytebytego"
       }
     ]
   },

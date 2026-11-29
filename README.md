@@ -45,7 +45,6 @@ Update later with `uv tool upgrade workspace-manager`.
 ├── knowledge/               # PKM, reference material, and filed documents
 │   ├── second-brain/        #   Primary personal knowledge management
 │   ├── document-vault/      #   Document retrieval system
-│   ├── bytebytego/          #   Example system design reference (read-only)
 │   └── ...                  #   Documents, guides, runbooks, courses, help, etc.
 │
 ├── notebooks/               # Single-use research, analysis, and intelligence gathering
