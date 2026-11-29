@@ -1612,6 +1612,8 @@ class FakeGit:
         if args[:2] == ["remote", "add"]:
             repo[args[2]] = {"fetch": args[3], "push": None}
         elif args[:3] == ["remote", "set-url", "--push"]:
+            if args[3] not in repo:
+                return fail
             repo[args[3]]["push"] = args[4]
         elif args[:2] == ["remote", "set-url"]:
             repo[args[2]] = {"fetch": args[3], "push": None}
