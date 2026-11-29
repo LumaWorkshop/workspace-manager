@@ -7,7 +7,14 @@ lands, and delete it once everything here is done.
 Each phase is its own branch and pull request, and ends with the tests passing.
 Per CLAUDE.md, commit and push before running them.
 
-## Phase 1: CLI commands the skill needs
+## Phase 1: CLI commands the skill needs — done
+
+Built on the `config-commands` branch. The open choices below were settled as
+recommended: `config add` refuses with candidate commands rather than guessing,
+writes 2-space JSON in key order (through a symlinked `config.json`), and the
+`--json` shapes are [ADR-0010](../decisions/ADR-0010-json-output.md). It also
+adds a new org to `code.orgs`, which the plan didn't call for, so `validate`
+doesn't warn about it.
 
 Each is useful without the skill, and follows the command-line-interface bundle:
 hand-written help pages, the exit-code table, and messages on stderr.
