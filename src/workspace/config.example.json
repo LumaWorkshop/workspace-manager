@@ -6,8 +6,7 @@
     "orgs": [
       "personal",
       "org-1",
-      "org-2",
-      "third-party"
+      "org-2"
     ],
     "repos": [
       {
@@ -47,15 +46,23 @@
       }
     ]
   },
-  "toolkits": {
+  "external-code": {
     "repos": [
       {
-        "url": "git@github.com:you/my-mcp-server.git",
-        "path": "toolkits/my-mcp-server"
+        "url": "https://github.com/someone/some-library.git",
+        "path": "external-code/some-library",
+        "mode": "read"
       },
       {
-        "url": "https://github.com/someone/useful-tool.git",
-        "path": "toolkits/useful-tool"
+        "url": "git@github.com:you/some-tool.git",
+        "upstream": "https://github.com/someone/some-tool.git",
+        "path": "external-code/some-tool-fork",
+        "mode": "contrib"
+      },
+      {
+        "url": "https://github.com/someone/source-only-server.git",
+        "path": "external-code/source-only-server",
+        "mode": "use"
       }
     ]
   },
@@ -65,7 +72,7 @@
     },
     "macbook-work": {
       "skip": ["studio", "notebooks"],
-      "code_orgs": ["org-1", "third-party"]
+      "code_orgs": ["org-1"]
     }
   }
 }
