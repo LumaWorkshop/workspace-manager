@@ -44,7 +44,7 @@ with no `storage` is a local folder:
   "studio": {
     "assets": [
       { "path": "music/epidemic-cinematic-2026", "storage": "nas" },
-      { "path": "luts/film-grain-pack" }
+      { "path": "sound-effects/foley-footsteps-pack" }
     ]
   },
   "machines": {
@@ -117,9 +117,10 @@ mechanism and no new dependency.
 
 - **Editors store the path they were given, not the symlink's target.** This
   holds the decision together and **has not been tested**. To check an editor:
-  import a clip through a `studio/assets/...` symlink, save, reopen, and look at
-  the stored path in the clip's properties or the relink dialog. Then unmount
-  the storage, remount it, and confirm the clip comes back without relinking.
+  import a sound effect through a `studio/assets/...` symlink, save, reopen, and
+  look at the stored path in the file's properties or the relink dialog. Then
+  unmount the storage, remount it, and confirm the sound effect comes back
+  without relinking.
 - The workspace root expands to the same absolute path on every machine, which
   means the same username. Editors store absolute paths, so
   `/Users/alice/Workspace` and `/Users/al/Workspace` are different paths to them.

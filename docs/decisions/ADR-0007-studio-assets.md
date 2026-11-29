@@ -10,8 +10,8 @@ reopen_trigger: a kind of material doesn't fit the fixed list, or productions st
 
 ## Summary
 
-Every production references shared material (music, sound effects, stock
-footage, LUTs, templates, graphics) at
+Every production references shared material (music, sound effects, LUTs,
+templates, graphics) at
 `studio/assets/<kind>/<collection>/`. Collection names never change once
 referenced, and `productions/` is renamed `video-productions/`.
 
@@ -19,8 +19,8 @@ referenced, and `productions/` is renamed `video-productions/`.
 
 `studio/` mixed two kinds of folders at one level. `productions/` and `design/`
 hold work you make. `music/` and `sound-effects/` hold libraries you reuse. That
-left no rule for where reusable material goes, so stock footage, LUTs and
-templates had no home. Material that productions share therefore ends up copied
+left no rule for where reusable material goes, so LUTs, templates and graphics
+had no home. Material that productions share therefore ends up copied
 into each production, or referenced from wherever it happened to land.
 
 The second problem is the one that costs real time. Video editors such as
@@ -39,7 +39,6 @@ studio/
 ├── assets/                   # shared material any production can reference
 │   ├── music/<collection>/
 │   ├── sound-effects/<collection>/
-│   ├── footage/<collection>/
 │   ├── luts/<collection>/
 │   ├── templates/<collection>/
 │   └── graphics/<collection>/
@@ -50,16 +49,16 @@ studio/
 record, not something done ad hoc.
 
 **A collection** is one pack, purchase or library as you got it, named once, for
-example `epidemic-cinematic-2026` or `film-grain-pack`.
+example `epidemic-cinematic-2026` or `foley-footsteps-pack`.
 
 These rules are what keep the paths predictable:
 
 1. **Collection names are permanent.** Once a production references a
    collection, it isn't renamed, moved, or reorganized inside. A new version of a
-   pack becomes a new collection (`film-grain-pack-v2`).
+   pack becomes a new collection (`foley-footsteps-pack-v2`).
 2. **Assets are read-only.** Nothing in `assets/` is edited in place. Anything
-   derived from an asset, such as a trimmed cue or a graded clip, lives in the
-   production that made it.
+   derived from an asset, such as a trimmed music cue or a layered sound
+   effect, lives in the production that made it.
 3. **Productions reference only `studio/assets/...`.** Never the storage behind
    it. Where the files physically live is [ADR-0008](ADR-0008-asset-storage.md)'s
    concern.
@@ -88,7 +87,7 @@ reuse it across productions, or it's regenerable cache.
 ## Alternatives
 
 - **Keep `music/` and `sound-effects/` as top-level categories, and add more
-  beside them** (`footage/`, `luts/`): no new level, but it keeps mixing work
+  beside them** (`luts/`, `templates/`): no new level, but it keeps mixing work
   and libraries in one listing, and it gives no single place to set rules like
   "read-only" and "names never change".
 - **Assets inside each production:** simplest for one production, but it
@@ -134,6 +133,11 @@ reuse it across productions, or it's regenerable cache.
 
 - Material turns up that doesn't fit a kind (voice-over, 3D models, photos).
   Extend the list here rather than improvising a folder.
+- **Stock footage is left out on purpose.** Whether it's shared (stock b-roll
+  reused across productions) or belongs to one production is a grey area, so
+  it isn't a kind yet. Add `footage/` once stock clips are clearly reused
+  across productions. Until then, footage lives in the production that uses
+  it.
 - A second kind of production appears. Decide then whether `design/` becomes
   `design-productions/`.
 - Productions regularly need to modify shared assets. That would mean rule 2 is
