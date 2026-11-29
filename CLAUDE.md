@@ -8,6 +8,34 @@ All memories and preferences should be stored in this file, not in Claude's memo
 - **Always run `git status` before claiming the tree is clean.** The user edits files outside of Claude. Never say "already pushed" or "nothing to commit" without checking first.
 - **Never use `rm` when reorganizing.** Move files to their new location with `mv` or `git mv`. Removing and recreating loses git history.
 - **Python 3 stdlib only.** No third-party runtime dependencies (`dependencies = []` in `pyproject.toml`). The `uv_build` build backend is build-time only and is allowed.
+- **Keep the maintainer's environment out of the project.** See the next section. The repo is public.
+
+## Keep the maintainer's environment out
+
+The maintainer's machine, accounts, and workspace are not project material. Running this tool on them is how it gets tested, so their details pass through every session. None of it may land in anything that's shared.
+
+**Where this applies:** code, tests and fixtures, the example config, docs and ADRs, help text, commit messages, branch names, and pull request and issue titles, descriptions, and comments.
+
+**Never include:**
+- usernames, home directory paths (`/Users/<name>`, `/home/<name>`), or hostnames and machine names
+- email addresses, other than the git author's GitHub noreply address that git adds itself
+- names of the maintainer's orgs, repos, or projects, other than this project's own public ones (`LumaWorkshop/workspace-manager`, and the `LumaStack/luma-catalog-prototype` policies it follows)
+- the maintainer's own hosts and URLs, such as self-hosted git servers or NAS paths
+- what's in their workspace: folder and repo names from `workspace scan`, notebook titles, file names
+- temp and session paths (`/private/tmp/...`, `/var/folders/...`, scratchpad paths)
+- secrets of any kind: tokens, keys, passwords
+
+**Use placeholders instead**, the ones the project already uses: `you` and `someone` for owners, `personal`, `org-1`, and `org-2` for orgs, `macbook-personal` and `macbook-work` for machines, `~/Workspace` for the workspace root, `/Users/you` when an absolute path is unavoidable, and `example.com` for hosts.
+
+**Describe real runs without their data.** "Ran scan on a real workspace: 62 repos found, 15 with no remote" is fine. The list it printed is not. The same goes for pasted command output, test failures, and tracebacks: replace real paths and names with placeholders before quoting them.
+
+**Check before every commit and every PR.** Review the staged diff and the message for the items above. This catches the common ones without the project naming anyone:
+
+```bash
+git diff --cached | grep -n -i -E "$HOME|$USER|$(hostname -s)"
+```
+
+That command can't know the maintainer's org and repo names, so read the diff as well. If anything matches, fix it before committing. If something already pushed is affected, stop and tell the maintainer rather than rewriting history.
 
 ## Project structure
 
