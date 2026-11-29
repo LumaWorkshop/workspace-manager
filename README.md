@@ -83,7 +83,7 @@ Update later with `uv tool upgrade workspace-manager`.
 | `workspace init --dry-run` | Preview what init would do |
 | `workspace status` | Show what exists and what's missing |
 | `workspace pull` | Pull latest changes for all repos (excludes studio) |
-| `workspace pull <section>` | Pull only repos in a specific section (code, notebooks, knowledge, toolkits) |
+| `workspace pull <section>` | Pull only repos in a specific section (code, external-code, notebooks, knowledge) |
 | `workspace validate` | Validate config and check directory tree is in sync |
 
 Existing directories are skipped. Existing repos are not re-cloned. Studio projects are excluded from init and pull — they typically use Git LFS or cloud storage.
@@ -101,7 +101,9 @@ Config lives in `~/.config/workspace/config.json` (or `$XDG_CONFIG_HOME/workspac
 | `workspace_root` | Path to workspace root (default: `~/Workspace`) |
 | `dotfiles` | Path to your dotfiles directory (default: `~/.local/share/chezmoi`) |
 | `code.orgs` | List of org directories to create under `code/` |
-| `code.repos` / `notebooks.repos` / `knowledge.repos` / `toolkits.repos` | Repos to clone, each with `url` and `path` |
+| `code.repos` / `external-code.repos` / `notebooks.repos` / `knowledge.repos` | Repos to clone, each with `url` and `path` |
+| `external-code.repos[].mode` | `read` (default; push disabled), `contrib` (sending changes upstream), or `use` (loaded by path; push disabled) |
+| `external-code.repos[].upstream` | For `contrib`: the original repo, added as the `upstream` remote and fetched by `pull` |
 | `studio.categories` | Subdirectories to create under `studio/` |
 | `machines.<name>.skip` | Top-level directories to skip on this machine |
 | `machines.<name>.code_orgs` | Limit which code orgs are set up on this machine |
