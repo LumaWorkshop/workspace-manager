@@ -18,6 +18,14 @@ All memories and preferences should be stored in this file, not in Claude's memo
 - `tests/test_workspace.py` — unit tests
 - `docs/` — design docs
 
+## Command line
+
+- The CLI follows the [command-line-interface bundle](https://github.com/LumaStack/luma-catalog-prototype/tree/main/catalog/bundles/command-line-interface) and [clig.dev](https://clig.dev). Read its policies before changing a command, flag, help page, or message.
+- Decisions that overrule or fill gaps in those guides live in `docs/decisions/` (see its README). Only `provisional` or `stable` records are in force; never promote a `draft` without the owner saying so.
+- Help pages are hand-written in `HELP` and `USAGE` in `cli.py`. Add a command there and in `build_parser()` together; the tests fail if they disagree.
+- Exit with `EXIT_OK`, `EXIT_FAILED`, or `EXIT_CANNOT_RUN`, never a bare number (ADR-0001).
+- Messages go to stderr through `say()` and `refuse()`; only data goes to stdout (ADR-0002). Add every new refusal to `TestMessages.test_refusals`.
+
 ## Testing
 
 Run tests: `uv run python -m unittest tests.test_workspace -v`

@@ -1,0 +1,34 @@
+# Decisions
+
+One record per decision, named `ADR-NNNN-<slug>.md` with the next unused
+four-digit number. Records follow the
+[decision-records](https://github.com/LumaStack/luma-catalog-prototype/tree/main/catalog/bundles/decision-records)
+bundle: Summary, Problem, Decision and Why are required, and the other sections
+appear only when they have something real in them.
+
+**`stage` says how settled a record is and what may be edited:**
+
+| `stage` | means | what you may edit |
+| --- | --- | --- |
+| `draft` | proposed, not yet decided | anything. Citing it is discouraged |
+| `provisional` | decided and in force, on trial | the explanation, not the decision |
+| `stable` | settled | the explanation only, with approval |
+| `archived` | no longer the answer | nothing. It moves to `archived/` |
+
+**A record leaves `draft` only when its owner says so.** Using a draft does not
+promote it. Under the
+[command-line-interface](https://github.com/LumaStack/luma-catalog-prototype/tree/main/catalog/bundles/command-line-interface)
+bundle, only a `provisional` or `stable` record can overrule clig.dev.
+
+**A changed decision gets a new number.** Archive the old record with
+`superseded_by` pointing at the new one. Never reverse a position under the
+number it was decided under.
+
+## Records
+
+| Record | Stage |
+| --- | --- |
+| [ADR-0001 Exit codes are 0 fine, 1 failed, 2 could not run](ADR-0001-exit-codes.md) | draft |
+| [ADR-0002 Messages go to stderr, data to stdout](ADR-0002-messages-on-stderr.md) | draft |
+| [ADR-0003 Group top-level commands by how often they are run](ADR-0003-top-level-command-grouping.md) | draft |
+| [ADR-0004 Keep decisions in docs/decisions/](ADR-0004-decisions-in-docs.md) | draft |
