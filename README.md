@@ -34,8 +34,7 @@ Update later with `uv tool upgrade workspace-manager`.
 ├── code/                    # Code you own, grouped by the identity you work under
 │   ├── personal/            #   Personal projects
 │   ├── org-1/               #   Work projects for org-1
-│   ├── org-2/               #   Work projects for org-2
-│   └── experiments/         #   Prototypes, experiments, and labs
+│   └── org-2/               #   Work projects for org-2
 │
 ├── external-code/           # Code other people own — read, contribute to, or use
 │   ├── CLAUDE.md            #   Guard: untrusted code, follow upstream's conventions
@@ -198,7 +197,6 @@ Per-directory rules for what goes where and how each section is used.
 
 - Code you own, organized by org/context. New repos go under the appropriate org directory.
 - Someone else's repo never goes here, even if you contribute to it — that's `external-code/`.
-- `experiments/` is for prototypes and experiments. When one graduates, move it to the appropriate org. When one dies, delete it.
 - Your own AI tools, shared context, and hook scripts are developed here like any other project. Install tools from here with `uv tool install -e`; reference context and hooks by path.
 
 ### external-code/
