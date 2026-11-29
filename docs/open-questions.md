@@ -67,7 +67,9 @@ The script would `git checkout` the specified ref after cloning, and `workspace 
 
 ## Multiple `bin_link` entries in config
 
-Currently `bin_link` is a single path that symlinks the `workspace` binary. As more standalone tools appear in `toolkits/` (e.g., `placeholder-cli`), each one needs a symlink into `~/.local/bin/`. Doing this manually per machine is fine for one or two tools but doesn't scale.
+> **Update:** the `workspace` command is now installed with `uv tool install`, which puts it on PATH, so the single `bin_link` field was removed. The question below still applies to other tools in `toolkits/` that aren't installable packages.
+
+Previously `bin_link` was a single path that symlinked the `workspace` binary. As more standalone tools appear in `toolkits/` (e.g., `placeholder-cli`), each one needs a symlink into `~/.local/bin/`. Doing this manually per machine is fine for one or two tools but doesn't scale.
 
 ### What it could look like
 
@@ -94,7 +96,7 @@ Replace the single `bin_link` string with a list:
 
 - **When does this earn its keep?** One symlink is trivial. Two is fine. At three or four tools this starts saving real time on new machine setup.
 - **Should the target default to `~/.local/bin/<basename>`?** That would shorten most entries to just a source path, since the target is almost always the same pattern.
-- **Backwards compatibility.** The existing single `bin_link` string would need to keep working or be migrated.
+- **Python tools could skip this entirely.** Any toolkit that ships a `pyproject.toml` can be installed with `uv tool install`, same as `workspace`.
 
 ## Should the workspace have a top-level scratch/tmp directory?
 

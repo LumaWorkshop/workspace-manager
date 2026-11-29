@@ -4,26 +4,28 @@ An opinionated system for organizing workspaces and projects across machines.
 
 ## Quick Start
 
+Requires [uv](https://docs.astral.sh/uv/) (`brew install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh`).
+
 ```bash
-# Clone this repo
-export GITHUB_USERNAME=lumaworkshop
-git clone https://github.com/$GITHUB_USERNAME/workspace-manager.git
-cd workspace-manager
+# Install the workspace command
+uv tool install git+https://github.com/lumaworkshop/workspace-manager.git
 
 # Set up config (choose one)
-./bin/workspace config init                          # copy from example template
-./bin/workspace config download <url>                # download a config file from a URL
-./bin/workspace config clone git@github.com:$GITHUB_USERNAME/workspace-config.git  # clone a private config repo
+workspace config init                          # copy from example template
+workspace config download <url>                # download a config file from a URL
+workspace config clone git@github.com:you/workspace-config.git  # clone a private config repo
 
 # Edit config with your repos and machine name
-./bin/workspace config edit
+workspace config edit
 
 # Preview what init would do without making changes
-./bin/workspace init --dry-run
+workspace init --dry-run
 
 # Create directories and clone repos
-./bin/workspace init
+workspace init
 ```
+
+Update later with `uv tool upgrade workspace-manager`.
 
 ## Example Layout
 
@@ -70,7 +72,7 @@ cd workspace-manager
 |---|---|
 | **Config** | |
 | `workspace config init` | Create config from example template |
-| `workspace config clone <url>` | Clone a private config repo into config/ |
+| `workspace config clone <url>` | Clone a private config repo into the config directory |
 | `workspace config download <url>` | Download a config.json from a URL |
 | `workspace config show` | Print config.json to stdout (default) |
 | `workspace config edit` | Open config.json in $EDITOR |
@@ -88,7 +90,7 @@ Existing directories are skipped. Existing repos are not re-cloned. Studio proje
 
 ## Configuration
 
-Config lives in `config/config.json` (gitignored). See [templates/config.example.json](templates/config.example.json) for the full schema.
+Config lives in `~/.config/workspace/config.json` (or `$XDG_CONFIG_HOME/workspace/config.json` if set). Run `workspace config path` to print the directory. See [src/workspace/config.example.json](src/workspace/config.example.json) for the full schema.
 
 <details>
 <summary><b>[Expand Key Fields]</b> 👈</summary>
@@ -98,7 +100,6 @@ Config lives in `config/config.json` (gitignored). See [templates/config.example
 | `machine` | Name of this machine (used to look up per-machine settings); overridden by `WORKSPACE_MACHINE` env |
 | `workspace_root` | Path to workspace root (default: `~/Workspace`) |
 | `dotfiles` | Path to your dotfiles directory (default: `~/.local/share/chezmoi`) |
-| `bin_link` | Optional path to symlink the `workspace` command (e.g., `~/.local/bin/workspace`) |
 | `code.orgs` | List of org directories to create under `code/` |
 | `code.repos` / `notebooks.repos` / `knowledge.repos` / `toolkits.repos` | Repos to clone, each with `url` and `path` |
 | `studio.categories` | Subdirectories to create under `studio/` |
@@ -116,29 +117,30 @@ This tool is very flexible when supporting multiple machine types.
 
 A single `config.json` holds settings for all your machines. The `WORKSPACE_MACHINE` variable tells the tool which machine it's running on, so it can apply the specific per-machine overrides.
 
-**Set the machine name** by creating a `.env` file in the project root:
+**Set the machine name** by creating a `.env` file in the config directory:
 
 ```
-echo "WORKSPACE_MACHINE=macbook-personal" > .env
+echo "WORKSPACE_MACHINE=macbook-personal" > "$(workspace config path)/.env"
 ```
 
 The tool checks `.env` first, then the `WORKSPACE_MACHINE` env var, then the `machine` field in `config.json`.
 
 **Managing your config** — choose one:
 
-1. **Check in `config.json`** — simplest option. Remove `config/` from `.gitignore` and commit it. In this case, you'll likely want to make this forked repo private.
+1. **Local file only** — simplest option. Run `workspace config init` and edit it on each machine.
 
-2. **Clone a separate config repo** — keeps your config private while this repo stays public.
+2. **Clone a config repo** — one private repo shared by all your machines.
    ```
-   ./bin/workspace config clone git@github.com:you/workspace-config.git
+   workspace config clone git@github.com:you/workspace-config.git
    ```
-   Simply add a single `config.json` to the separate repo.
+   Simply add a single `config.json` to the repo. The `.env` file is per-machine, so add `.env` to that repo's `.gitignore`.
 
 3. **Many config files** — for advanced use cases.
 
    If you desire multiple configs (e.g. `CONFIG_REPO/available/macbook-personal.json`, `CONFIG_REPO/available/macbook-work.json`), follow **Step 2** and then symlink the config you want (using relavite paths):
    ```
-   ln -s available/macbook-personal.json config/config.json
+   cd "$(workspace config path)"
+   ln -s available/macbook-personal.json config.json
    ```
 
 </details>
@@ -234,6 +236,18 @@ Per-directory rules for what goes where and how each section is used.
 - Works with any dotfiles manager (chezmoi, yadm, bare git repo, etc.).
 
 </details>
+
+## Development
+
+```bash
+git clone https://github.com/lumaworkshop/workspace-manager.git
+cd workspace-manager
+uv run workspace --help                          # run from source
+uv run python -m unittest tests.test_workspace -v
+uv tool install -e .                             # optional: put your working copy on PATH
+```
+
+The tool uses only the Python standard library at runtime.
 
 ## Additional Docs
 
