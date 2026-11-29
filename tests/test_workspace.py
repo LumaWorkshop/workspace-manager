@@ -1069,7 +1069,8 @@ class TestMessages(SafeTestCase):
         self.assertTrue(line.startswith("  workspace "), f"{label}: command not indented: {line!r}")
         argv = [re.sub(r"<[^>]+>", "x", word) for word in line.split()[1:]]
         _, commands = ws.build_parser()
-        self.assertIn(argv[0], commands, f"{label}: offers unknown command {argv[0]}")
+        if not argv[0].startswith("-"):
+            self.assertIn(argv[0], commands, f"{label}: offers unknown command {argv[0]}")
         if "--help" in argv:
             code, _, _ = self.run_cli(argv)
             self.assertEqual(code, 0, f"{label}: {line.strip()} does not run")
@@ -1113,6 +1114,11 @@ class TestMessages(SafeTestCase):
                 self.assertEqual(out, "")
                 self.assertTrue(err.startswith("Config ready\n"), err)
                 self.assert_shape(err, label)
+
+    def test_subcommand_errors_name_the_subcommand(self):
+        _, commands = ws.build_parser()
+        for name, sub in commands.items():
+            self.assertEqual(sub.prog, f"workspace {name}")
 
     def test_exit_codes_are_distinct(self):
         codes = [ws.EXIT_OK, ws.EXIT_FAILED, ws.EXIT_CANNOT_RUN]

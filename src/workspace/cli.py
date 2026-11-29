@@ -774,7 +774,9 @@ def build_parser():
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
 
     def add(name):
-        return subparsers.add_parser(name, usage=USAGE[name], help_text=HELP[name])
+        return subparsers.add_parser(
+            name, prog=f"workspace {name}", usage=USAGE[name], help_text=HELP[name]
+        )
 
     init_parser = add("init")
     init_parser.add_argument("-n", "--dry-run", action="store_true")
