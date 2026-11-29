@@ -1175,7 +1175,7 @@ class TestExternalCode(SafeTestCase):
             _, mock_run = self.clone(tmpdir, {"url": "https://x/lib.git", "path": "external-code/lib"})
             self.assertEqual(len(self.git_calls(mock_run, "set-url", "--push")), 1)
 
-    def test_contrib_adds_upstream_and_keeps_push(self):
+    def test_contrib_adds_upstream_and_only_origin_can_be_pushed(self):
         with TemporaryDirectory() as tmpdir:
             _, mock_run = self.clone(tmpdir, {
                 "url": "git@x:you/tool.git", "upstream": "https://x/them/tool.git",
@@ -1184,7 +1184,9 @@ class TestExternalCode(SafeTestCase):
             self.assertEqual(
                 self.git_calls(mock_run, "remote", "add"),
                 [["git", "-C", path, "remote", "add", "upstream", "https://x/them/tool.git"]])
-            self.assertEqual(self.git_calls(mock_run, "set-url"), [])
+            self.assertEqual(
+                self.git_calls(mock_run, "set-url"),
+                [["git", "-C", path, "remote", "set-url", "--push", "upstream", ws.PUSH_DISABLED]])
 
     def test_contrib_without_upstream_only_clones(self):
         with TemporaryDirectory() as tmpdir:

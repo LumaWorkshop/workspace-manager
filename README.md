@@ -103,7 +103,7 @@ Config lives in `~/.config/workspace/config.json` (or `$XDG_CONFIG_HOME/workspac
 | `code.orgs` | List of org directories to create under `code/` |
 | `code.repos` / `external-code.repos` / `notebooks.repos` / `knowledge.repos` | Repos to clone, each with `url` and `path` |
 | `external-code.repos[].mode` | `read` (default; push disabled), `contrib` (sending changes upstream), or `use` (loaded by path; push disabled) |
-| `external-code.repos[].upstream` | For `contrib`: the original repo, added as the `upstream` remote and fetched by `pull` |
+| `external-code.repos[].upstream` | For `contrib`: the original repo, added as the `upstream` remote (push disabled) and fetched by `pull` |
 | `studio.categories` | Subdirectories to create under `studio/` |
 | `machines.<name>.skip` | Top-level directories to skip on this machine |
 | `machines.<name>.code_orgs` | Limit which code orgs are set up on this machine |

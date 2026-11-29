@@ -159,20 +159,29 @@ def external_mode(repo):
 
 
 def set_up_external(repo, full_path):
-    """Set an external-code clone's remotes for its mode. Returns False if git failed."""
+    """Set an external-code clone's remotes for its mode. Returns False if git failed.
+
+    Only a contrib repo's origin (your fork) can be pushed to. Push is disabled
+    for read and use repos, and for a contrib repo's upstream.
+    """
+    git = ["git", "-C", str(full_path)]
     mode = external_mode(repo)
     if mode in ("read", "use"):
-        cmd = ["git", "-C", str(full_path), "remote", "set-url", "--push", "origin", PUSH_DISABLED]
+        cmds = [git + ["remote", "set-url", "--push", "origin", PUSH_DISABLED]]
         done = "push disabled"
     elif repo.get("upstream"):
-        cmd = ["git", "-C", str(full_path), "remote", "add", "upstream", repo["upstream"]]
-        done = f"upstream {repo['upstream']}"
+        cmds = [
+            git + ["remote", "add", "upstream", repo["upstream"]],
+            git + ["remote", "set-url", "--push", "upstream", PUSH_DISABLED],
+        ]
+        done = f"upstream {repo['upstream']}, push to it disabled"
     else:
         return True
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        say(f"    Error: {result.stderr.strip()}")
-        return False
+    for cmd in cmds:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            say(f"    Error: {result.stderr.strip()}")
+            return False
     say(f"    {mode}: {done}")
     return True
 
@@ -712,7 +721,7 @@ NOTES
     workspace config init
   Existing directories and repos are left alone, so init is safe to re-run.
   External repos are set up by mode when cloned: push disabled for read and
-  use, an upstream remote for contrib.
+  use; for contrib, an upstream remote that can't be pushed to.
   Writes external-code/CLAUDE.md, a guard for AI agents, unless one exists.
   Studio repos are never cloned; studio/ only gets its category directories.
   Cloning needs a network.
