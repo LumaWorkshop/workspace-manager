@@ -1741,6 +1741,24 @@ class TestMove(ConfigFileTestCase):
         self.assertTrue((self.root / "scratch/a/x").exists())
         self.assertEqual(self.log(), [])
 
+    def test_never_replaces_an_empty_folder_or_a_file(self):
+        # A rename silently replaces both, so only the check stands in the way.
+        self.make("scratch/a", [("x", "source")])
+        self.make("scratch/empty")
+        self.make("scratch/files", [("one.txt", "mine"), ("two.txt", "kept")])
+        for argv, survivor in [
+            (["move", "scratch/a", "scratch/empty", "--force"], self.root / "scratch/empty"),
+            (["move", "scratch/files/one.txt", "scratch/files/two.txt", "--force"], self.root / "scratch/files/two.txt"),
+        ]:
+            with self.subTest(argv[2]):
+                code, _, err = self.run_cli(argv)
+                self.assertEqual(code, ws.EXIT_FAILED)
+                self.assertIn("already exists", err)
+                self.assertTrue(survivor.exists())
+        self.assertEqual((self.root / "scratch/files/two.txt").read_text(), "kept")
+        self.assertEqual((self.root / "scratch/a/x").read_text(), "source")
+        self.assertEqual(self.log(), [])
+
     def test_refuses_another_disk_even_with_force(self):
         self.make("scratch/a")
         with patch.object(ws, "same_disk", return_value=False):
