@@ -48,16 +48,17 @@ the result still validates.
 
 Two CLI changes the skill needs before it can clean anything up.
 
-- **`workspace move [--dry-run] [--json] <from> <to>`**, as
+- **`workspace move [--dry-run] [--force] [--json] <from> <to>`**, as
   [ADR-0012](../decisions/ADR-0012-workspace-move.md) decides:
   - rename only, refusing to overwrite or to move across disks
   - both paths inside the workspace
   - updates the moved repo's `path` in config
   - logs each move to `~/.local/state/workspace-manager/moves.jsonl`
-  - reports the path-sensitive things it finds (virtual environments,
-    `.envrc`, worktrees, symlinks pointing in, files containing the old path)
-    without fixing them
-  - **Exit codes:** 0 moved (with or without findings), 1 refused (destination
+  - refuses when it finds path-sensitive things (virtual environments,
+    `.envrc`, worktrees, symlinks pointing in, files containing the old path),
+    listing each one; `--force` accepts them, but never overwriting, moving
+    across disks, or leaving the workspace
+  - **Exit codes:** 0 moved, 1 refused (findings without `--force`, destination
     exists, or another disk), 2 bad usage or a path outside the workspace
   - **Tests** cover every refusal, the config update, the log line, and each
     detection, including a planted defect for each.
@@ -140,8 +141,8 @@ no outward command ran.
     more. Moving costs something, so don't reorganize for its own sake.
   - **Check:** run `workspace move --dry-run --json` for each, and show every
     finding before asking.
-  - **Apply:** move only the groups the person approves, then run
-    `workspace validate`.
+  - **Apply:** move only the groups the person approves, adding `--force` only
+    for moves whose findings they approved, then run `workspace validate`.
   - **After each move, handle the agent's own path-keyed state** using the old
     and new absolute paths from the move record, following that tool's current
     documentation. For Claude Code, say where the old sessions and memory are;
