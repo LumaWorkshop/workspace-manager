@@ -54,14 +54,14 @@ Update later with `uv tool upgrade workspace-manager`.
 │
 ├── studio/                  # Creative production
 │   ├── productions/         #   Everything you make, any medium
-│   │   ├── my-film-2026/    #     Example: a film, with its score and poster inside
-│   │   └── brand-refresh/   #     Example: design work
+│   │   ├── my-film-2026/    #     A film: its titles use graphics/paper-textures-pack
+│   │   └── brand-refresh/   #     Design work: uses the same graphics collection
 │   ├── assets/              #   Shared material productions reference at fixed paths
 │   │   ├── music/           #     One folder per collection, e.g. epidemic-cinematic-2026/
 │   │   ├── sound-effects/   #     e.g. foley-footsteps-pack/
 │   │   ├── luts/
 │   │   ├── templates/
-│   │   └── graphics/
+│   │   └── graphics/        #     e.g. paper-textures-pack/
 │   └── video-editor/        #   Video editor media cache and proxies
 │
 └── dotfiles -> <symlinked dotfiles path> 
