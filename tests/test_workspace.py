@@ -757,6 +757,7 @@ class TestValidate(SafeTestCase):
         workspace_root = Path(tmpdir)
         for d in ws.TOP_LEVEL_DIRS:
             (workspace_root / d).mkdir(exist_ok=True)
+        (workspace_root / "external-code" / "CLAUDE.md").write_text(ws.EXTERNAL_GUARD)
         for org in config["code"]["orgs"]:
             (workspace_root / "code" / org).mkdir(parents=True, exist_ok=True)
         for repo in (config["code"]["repos"] + config["notebooks"]["repos"] + config["knowledge"]["repos"]):
@@ -1098,6 +1099,13 @@ class TestMessages(SafeTestCase):
             ("download without url", ["config", "download"], None, False, ws.EXIT_CANNOT_RUN),
             ("clone over existing", ["config", "clone", "git@x:y.git"], None, True, ws.EXIT_FAILED),
             ("download over existing", ["config", "download", "https://x/c.json"], valid, False, ws.EXIT_FAILED),
+            ("toolkits repos", ["status"],
+             {"toolkits": {"repos": [{"url": "u", "path": "toolkits/t"}]}}, False, ws.EXIT_CANNOT_RUN),
+            ("unknown external mode", ["status"],
+             {"external-code": {"repos": [{"url": "u", "path": "external-code/x", "mode": "fork"}]}},
+             False, ws.EXIT_CANNOT_RUN),
+            ("external repo outside external-code/", ["status"],
+             {"external-code": {"repos": [{"url": "u", "path": "code/x"}]}}, False, ws.EXIT_CANNOT_RUN),
         ]
         for label, argv, config, dir_exists, expected in cases:
             with self.subTest(label):
@@ -1123,6 +1131,158 @@ class TestMessages(SafeTestCase):
     def test_exit_codes_are_distinct(self):
         codes = [ws.EXIT_OK, ws.EXIT_FAILED, ws.EXIT_CANNOT_RUN]
         self.assertEqual(len(set(codes)), len(codes))
+
+
+
+class TestExternalCode(SafeTestCase):
+    """external-code/ repos: modes, remotes, and the guard (ADR-0005, ADR-0006)."""
+
+    def external_config(self, tmpdir, *repos):
+        config = make_config(tmpdir)
+        config["external-code"] = {"repos": list(repos)}
+        return config
+
+    def git_calls(self, mock_run, *words):
+        """The git commands run, as argv lists, that contain all of the given words."""
+        return [c[0][0] for c in mock_run.call_args_list if all(w in c[0][0] for w in words)]
+
+    def clone(self, tmpdir, *repos):
+        config = self.external_config(tmpdir, *repos)
+        mock_run = MagicMock(return_value=MagicMock(returncode=0))
+        with patch("subprocess.run", mock_run), redirect_stderr(io.StringIO()):
+            failed = ws.clone_repos(config, Path(tmpdir), {"code", "notebooks", "knowledge"}, {}, dry_run=False)
+        return failed, mock_run
+
+    def test_layout_has_external_code_and_no_toolkits(self):
+        self.assertIn("external-code", ws.TOP_LEVEL_DIRS)
+        self.assertIn("external-code", ws.REPO_SECTIONS)
+        self.assertNotIn("toolkits", ws.TOP_LEVEL_DIRS)
+        self.assertNotIn("toolkits", ws.REPO_SECTIONS)
+
+    def test_read_and_use_disable_push(self):
+        for mode in ("read", "use"):
+            with self.subTest(mode), TemporaryDirectory() as tmpdir:
+                failed, mock_run = self.clone(
+                    tmpdir, {"url": "https://x/lib.git", "path": "external-code/lib", "mode": mode})
+                self.assertEqual(failed, 0)
+                path = str(Path(tmpdir) / "external-code" / "lib")
+                self.assertIn(
+                    ["git", "-C", path, "remote", "set-url", "--push", "origin", ws.PUSH_DISABLED],
+                    self.git_calls(mock_run, "set-url"))
+
+    def test_mode_defaults_to_read(self):
+        with TemporaryDirectory() as tmpdir:
+            _, mock_run = self.clone(tmpdir, {"url": "https://x/lib.git", "path": "external-code/lib"})
+            self.assertEqual(len(self.git_calls(mock_run, "set-url", "--push")), 1)
+
+    def test_contrib_adds_upstream_and_keeps_push(self):
+        with TemporaryDirectory() as tmpdir:
+            _, mock_run = self.clone(tmpdir, {
+                "url": "git@x:you/tool.git", "upstream": "https://x/them/tool.git",
+                "path": "external-code/tool-fork", "mode": "contrib"})
+            path = str(Path(tmpdir) / "external-code" / "tool-fork")
+            self.assertEqual(
+                self.git_calls(mock_run, "remote", "add"),
+                [["git", "-C", path, "remote", "add", "upstream", "https://x/them/tool.git"]])
+            self.assertEqual(self.git_calls(mock_run, "set-url"), [])
+
+    def test_contrib_without_upstream_only_clones(self):
+        with TemporaryDirectory() as tmpdir:
+            _, mock_run = self.clone(tmpdir, {"url": "git@x:you/tool.git", "path": "external-code/tool", "mode": "contrib"})
+            self.assertEqual(len(mock_run.call_args_list), 1)
+
+    def test_remote_setup_failure_counts_as_failed(self):
+        with TemporaryDirectory() as tmpdir:
+            config = self.external_config(tmpdir, {"url": "https://x/lib.git", "path": "external-code/lib"})
+            results = [MagicMock(returncode=0), MagicMock(returncode=1, stderr="fatal: no such remote")]
+            mock_run = MagicMock(side_effect=results)
+            with patch("subprocess.run", mock_run), redirect_stderr(io.StringIO()):
+                failed = ws.clone_repos(config, Path(tmpdir), {"code", "notebooks", "knowledge"}, {}, dry_run=False)
+            self.assertEqual(failed, 1)
+
+    def test_existing_clones_are_left_alone(self):
+        with TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "external-code" / "lib").mkdir(parents=True)
+            _, mock_run = self.clone(tmpdir, {"url": "https://x/lib.git", "path": "external-code/lib"})
+            mock_run.assert_not_called()
+
+    def test_init_writes_guard(self):
+        with TemporaryDirectory() as tmpdir:
+            config = make_config(tmpdir)
+            with patch_for_init(tmpdir, config), \
+                 patch("subprocess.run", return_value=MagicMock(returncode=0)), \
+                 redirect_stderr(io.StringIO()):
+                ws.cmd_init(MagicMock(dry_run=False))
+            guard = Path(tmpdir) / "external-code" / "CLAUDE.md"
+            self.assertEqual(guard.read_text(), ws.EXTERNAL_GUARD)
+
+    def test_init_keeps_an_existing_guard(self):
+        with TemporaryDirectory() as tmpdir:
+            guard = Path(tmpdir) / "external-code" / "CLAUDE.md"
+            guard.parent.mkdir()
+            guard.write_text("my own rules")
+            config = make_config(tmpdir)
+            with patch_for_init(tmpdir, config), \
+                 patch("subprocess.run", return_value=MagicMock(returncode=0)), \
+                 redirect_stderr(io.StringIO()):
+                ws.cmd_init(MagicMock(dry_run=False))
+            self.assertEqual(guard.read_text(), "my own rules")
+
+    def test_init_skips_guard_when_external_code_is_skipped(self):
+        with TemporaryDirectory() as tmpdir:
+            config = make_config(tmpdir, machine_config={"skip": ["external-code"]})
+            with patch_for_init(tmpdir, config), \
+                 patch("subprocess.run", return_value=MagicMock(returncode=0)), \
+                 redirect_stderr(io.StringIO()):
+                ws.cmd_init(MagicMock(dry_run=False))
+            self.assertFalse((Path(tmpdir) / "external-code").exists())
+
+    def test_pull_fetches_upstream_for_contrib(self):
+        with TemporaryDirectory() as tmpdir:
+            config = self.external_config(tmpdir, {
+                "url": "git@x:you/tool.git", "upstream": "https://x/them/tool.git",
+                "path": "external-code/tool-fork", "mode": "contrib"})
+            (Path(tmpdir) / "external-code" / "tool-fork" / ".git").mkdir(parents=True)
+            config_file = setup_config(tmpdir, config)
+            mock_run = MagicMock(return_value=MagicMock(returncode=0, stdout="Already up to date."))
+            with patch.object(ws, "CONFIG_FILE", config_file), \
+                 patch("subprocess.run", mock_run), \
+                 redirect_stderr(io.StringIO()):
+                ws.cmd_pull(MagicMock(section="external-code"))
+            self.assertEqual(len(self.git_calls(mock_run, "pull")), 1)
+            self.assertEqual(len(self.git_calls(mock_run, "fetch", "upstream")), 1)
+
+    def test_empty_toolkits_section_is_ignored(self):
+        with TemporaryDirectory() as tmpdir:
+            config_file = Path(tmpdir) / "config.json"
+            config_file.write_text(json.dumps({"toolkits": {"repos": []}}))
+            with patch.object(ws, "CONFIG_FILE", config_file):
+                ws.load_config()  # no SystemExit
+
+    def test_validate_warns_when_guard_is_missing(self):
+        with TemporaryDirectory() as tmpdir:
+            config = make_config(tmpdir)
+            config["dotfiles"] = str(Path(tmpdir) / "fake-dotfiles")
+            TestValidate._create_full_workspace(self, tmpdir, config)
+            (Path(tmpdir) / "external-code" / "CLAUDE.md").unlink()
+            config_file = setup_config(tmpdir, config)
+            f = io.StringIO()
+            with patch.object(ws, "CONFIG_FILE", config_file), redirect_stderr(f):
+                ws.cmd_validate(MagicMock())  # warnings only: no SystemExit
+            self.assertIn("Missing external-code/CLAUDE.md", f.getvalue())
+
+
+class TestExampleConfig(SafeTestCase):
+    def test_packaged_example_loads(self):
+        """The example config that config init copies must pass load_config."""
+        with TemporaryDirectory() as tmpdir:
+            config_file = Path(tmpdir) / "config.json"
+            config_file.write_text(ws.CONFIG_EXAMPLE.read_text())
+            with patch.object(ws, "CONFIG_FILE", config_file), redirect_stderr(io.StringIO()):
+                config = ws.load_config()
+            self.assertNotIn("toolkits", config)
+            modes = {r.get("mode") for r in config["external-code"]["repos"]}
+            self.assertEqual(modes, set(ws.EXTERNAL_MODES))
 
 
 if __name__ == "__main__":
