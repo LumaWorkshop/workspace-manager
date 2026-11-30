@@ -40,3 +40,4 @@ number it was decided under.
 | [ADR-0010 --json output only ever gains fields](ADR-0010-json-output.md) | draft |
 | [ADR-0011 Make scratch/ a default top-level folder for throwaway work](ADR-0011-scratch.md) | draft |
 | [ADR-0012 Move folders only through workspace move, which detects, refuses and logs](ADR-0012-workspace-move.md) | draft |
+| [ADR-0013 Orgs come from repo paths, and machines choose them with skip_orgs and only_orgs](ADR-0013-machine-orgs.md) | draft |

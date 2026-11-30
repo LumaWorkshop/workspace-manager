@@ -19,7 +19,7 @@ this repo's own plugin marketplace.
 
 Writing `config.json` by hand is the hardest part of getting started, and it's
 getting harder: orgs, repos with `url` and `path`, per-machine `skip` and
-`code_orgs`, and soon `external-code` modes ([ADR-0005](ADR-0005-external-code.md))
+`code_orgs` ([ADR-0013](ADR-0013-machine-orgs.md) replaces it), and soon `external-code` modes ([ADR-0005](ADR-0005-external-code.md))
 and studio storage ([ADR-0008](ADR-0008-asset-storage.md)).
 
 Most of what makes it hard is judgment, not syntax:

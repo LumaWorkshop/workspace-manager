@@ -13,8 +13,9 @@ Built on the `config-commands` branch. The open choices below were settled as
 recommended: `config add` refuses with candidate commands rather than guessing,
 writes 2-space JSON in key order (through a symlinked `config.json`), and the
 `--json` shapes are [ADR-0010](../decisions/ADR-0010-json-output.md). It also
-adds a new org to `code.orgs`, which the plan didn't call for, so `validate`
-doesn't warn about it.
+added a new org to `code.orgs`, which the plan didn't call for, so `validate`
+didn't warn about it. [ADR-0013](../decisions/ADR-0013-machine-orgs.md) later
+removed `code.orgs`.
 
 Each is useful without the skill, and follows the command-line-interface bundle:
 hand-written help pages, the exit-code table, and messages on stderr.
@@ -121,7 +122,7 @@ plugins/workspace/
      for the config repo.
 2. **New machine**
    - Print the clone command, set the machine name, and set this machine's `skip`
-     and `code_orgs`.
+     and its `skip_orgs` or `only_orgs` ([ADR-0013](../decisions/ADR-0013-machine-orgs.md)).
    - Dry-run, then offer `init`.
 
 **The guardrails** from ADR-0009 go at the top of `SKILL.md`, before any flow.
