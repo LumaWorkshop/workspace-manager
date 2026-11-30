@@ -3,7 +3,7 @@ type: decision
 title: Messages go to stderr, data to stdout
 decided: 2026-11-29
 stage: draft
-reopen_trigger: someone needs init, pull or validate output as machine-readable data
+reopen_trigger: someone needs init or pull output as machine-readable data
 ---
 
 # ADR-0002: Messages go to stderr, data to stdout
@@ -28,17 +28,21 @@ commands like `init` and `validate`, whose whole output is a report.
 We will treat these as **data** on stdout:
 
 - `status`, the workspace listing
+- `scan`, the listing of repos it found
 - `config show`, the config file
 - `config path`, the config directory
+- `--json` output, from every command that takes it
+  ([ADR-0010](ADR-0010-json-output.md))
 - `--help` and `--version`
 
 Everything else goes to stderr through `say()` or `refuse()` in
 `src/workspace/cli.py`: the progress and summaries of `init`, `pull` and
-`validate`, every `config` action's report, and every refusal.
+`validate`, `scan`'s totals and hints, `move`'s report, every `config` action's
+report, and every refusal.
 
 Refusals and reports use the output-patterns shape: a heading, indented detail,
-then either a lead-in ending in a colon with the command indented on the next
-line, or a sentence stating what has to change first.
+then either a lead-in ending in a colon with one or more commands indented on
+the lines after it, or a sentence stating what has to change first.
 
 ## Why
 
@@ -58,15 +62,16 @@ and the code answers that.
 
 **Cons**
 - `workspace init > log.txt` captures nothing. It needs `2>&1`.
-- `status` output is meant for people but sits on stdout, so changing its
-  layout could break someone's script. clig.dev's answer is a `--plain` or
-  `--json` flag, which doesn't exist yet.
+- `status` and `scan` listings are meant for people but sit on stdout, so
+  changing their layout could break someone's script. Scripts should use
+  `--json` instead, whose shapes are a contract.
 
 ## Revisit When
 
-- Someone wants `validate`'s findings or `init`'s results as data. Add a `--json`
-  flag that writes to stdout rather than moving the human report.
-- `status` output is scraped by a script, which means it needs `--plain`.
+- Someone wants `init`'s or `pull`'s results as data. Add `--json` to that
+  command rather than moving the human report to stdout.
+- A script needs line-based output that `--json` doesn't suit. That's the case
+  for `--plain`.
 
 ## References
 

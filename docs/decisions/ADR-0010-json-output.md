@@ -65,15 +65,20 @@ We will print these shapes, as 2-space JSON, to stdout:
 
 - `url` is the repo's `origin` URL, or `null` when it has none.
 
-**These rules apply to all three:**
+**`workspace move --json`** prints the record it logs, defined in
+[ADR-0012](ADR-0012-workspace-move.md).
+
+**These rules apply to all four:**
 
 1. **Fields are only ever added.** No field is renamed or removed, and no field
    changes type or meaning. Callers must ignore fields they don't know.
 2. **Values are stable words**, such as `ok`, `missing` and `skipped`, always
    lowercase. Adding a new value counts as a change to this record, because a
    caller's `if` statement doesn't know about it.
-3. **Paths are as the config writes them**, relative to the workspace root,
-   except `workspace_root` and `config_dir`, which are absolute.
+3. **Paths are relative to the workspace root**, in the same form config
+   uses, including for repos `scan` found that aren't in config. The exceptions
+   are `workspace_root`, `config_dir`, and fields ending in `_abs`, which are
+   absolute.
 4. **Exit codes are unchanged by `--json`** ([ADR-0001](ADR-0001-exit-codes.md)).
 5. **Refusals still go to stderr in their usual shape**, and stdout stays empty.
    A caller that gets no JSON reads the exit code and stderr.
@@ -121,6 +126,14 @@ structured fields later is an addition this record allows.
   with a `version` field.
 - A caller needs to branch on a specific `validate` finding. Add structured
   fields beside the sentences.
+
+## Before promoting
+
+Two things the code does today don't match this record, and fixing them after
+promotion would change a value:
+- `machine` is `""`, not `null`, when `.env` has an empty `WORKSPACE_MACHINE=`.
+- `status` reports repos this machine leaves out through `code_orgs` as
+  `missing`. They should be left out, or get their own value.
 
 ## References
 

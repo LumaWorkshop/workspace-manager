@@ -75,6 +75,12 @@ was down".
   "validate found drift" versus "a pull failed". Add a new code to this table
   rather than redefining an existing one.
 
+## Before promoting
+
+`config edit` doesn't follow this record yet. It exits `0` when the editor
+fails, and an `$EDITOR` that doesn't exist crashes with a traceback instead of
+being refused.
+
 ## References
 
 - [exit-codes policy](https://github.com/LumaStack/luma-catalog-prototype/blob/main/catalog/bundles/command-line-interface/policy/exit-codes.md)
