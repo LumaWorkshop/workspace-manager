@@ -44,7 +44,11 @@ Build this phase together with that work, or add `--mode` afterwards.
 `remove` get round-trip tests: config unchanged except for the one entry, and
 the result still validates.
 
-## Phase 1b: workspace move, and remotes for adopted clones
+## Phase 1b: workspace move, and remotes for adopted clones — done
+
+Built on the `workspace-move` branch. Beyond what's below: moving a repo out of
+`external-code/` lets it push again, the undo command carries `--force` when
+the move had findings, and tests guard `os.rename` as well as `shutil.move`.
 
 Two CLI changes the skill needs before it can clean anything up.
 

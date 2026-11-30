@@ -9,6 +9,7 @@ import subprocess
 import sys
 import urllib.request
 import urllib.error
+from datetime import datetime, timezone
 from importlib import metadata, resources
 from pathlib import Path
 
@@ -25,6 +26,19 @@ CONFIG_DIR = default_config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 ENV_FILE = CONFIG_DIR / ".env"
 CONFIG_EXAMPLE = resources.files("workspace") / "config.example.json"
+
+
+def default_state_dir():
+    """Per-machine state lives in $XDG_STATE_HOME/workspace-manager, falling back to ~/.local/state/workspace-manager."""
+    base = os.environ.get("XDG_STATE_HOME")
+    if base and Path(base).is_absolute():
+        return Path(base) / "workspace-manager"
+    return Path.home() / ".local" / "state" / "workspace-manager"
+
+
+# Every move is logged here, one JSON object per line. Per machine, so not in
+# the config folder, which may be a repo shared between machines (ADR-0012).
+MOVE_LOG = default_state_dir() / "moves.jsonl"
 DEFAULT_WORKSPACE_ROOT = Path.home() / "Workspace"
 
 # Top-level directories that are always created (unless skipped by machine config)
@@ -43,6 +57,14 @@ PUSH_DISABLED = "DISABLED"
 # How many levels below each repo section scan looks for git repos.
 # code/<org>/<repo> is two; three also finds a repo nested one level too deep.
 SCAN_DEPTH = 3
+
+# Limits on how hard workspace move looks for things that remember a path.
+MOVE_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".tox"}
+MOVE_SCAN_MAX_FILES = 5000
+MOVE_SCAN_MAX_BYTES = 1_000_000
+MOVE_SYMLINK_DEPTH = 4
+MOVE_REPORT_LIMIT = 10
+OTHER_TOOLS_NOTE = "other tools, such as editors and AI agents, may also remember the old path"
 
 EXTERNAL_GUARD = """\
 # External code
@@ -252,6 +274,62 @@ def set_up_external(repo, full_path):
     return True
 
 
+def git_output(path, *args):
+    """A git command's output in a repo, or None if it fails."""
+    result = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def ensure_external(repo, full_path, dry_run=False):
+    """Bring an existing external-code clone's remotes in line with its mode.
+
+    Changes only what differs. Returns (what changed, as phrases; whether git succeeded).
+    """
+    mode = external_mode(repo)
+    origin_push = git_output(full_path, "remote", "get-url", "--push", "origin")
+    steps = []
+    if mode in ("read", "use"):
+        if origin_push != PUSH_DISABLED:
+            steps.append((["remote", "set-url", "--push", "origin", PUSH_DISABLED], "push to origin disabled"))
+    else:
+        if origin_push == PUSH_DISABLED:
+            steps.append((["config", "--unset-all", "remote.origin.pushurl"], "push to origin enabled"))
+        upstream = repo.get("upstream")
+        if upstream:
+            current = git_output(full_path, "remote", "get-url", "upstream")
+            if current is None:
+                steps.append((["remote", "add", "upstream", upstream], f"upstream {upstream} added"))
+            elif current != upstream:
+                steps.append((["remote", "set-url", "upstream", upstream], f"upstream set to {upstream}"))
+            if current != upstream or git_output(full_path, "remote", "get-url", "--push", "upstream") != PUSH_DISABLED:
+                steps.append((["remote", "set-url", "--push", "upstream", PUSH_DISABLED], "push to upstream disabled"))
+    if dry_run:
+        return [what for _, what in steps], True
+    done = []
+    for cmd, what in steps:
+        result = subprocess.run(["git", "-C", str(full_path), *cmd], capture_output=True, text=True)
+        if result.returncode != 0:
+            say(f"    Error: {result.stderr.strip()}")
+            return done, False
+        done.append(what)
+    return done, True
+
+
+def restore_push(full_path):
+    """Re-enable push to origin for a repo leaving external-code/, if it was disabled there."""
+    if git_output(full_path, "remote", "get-url", "--push", "origin") != PUSH_DISABLED:
+        return [], True
+    result = subprocess.run(
+        ["git", "-C", str(full_path), "config", "--unset-all", "remote.origin.pushurl"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        say(f"    Error: {result.stderr.strip()}")
+        return [], False
+    return ["push to origin enabled"], True
+
+
 def get_workspace_root(config):
     root = config.get("workspace_root", "~/Workspace")
     expanded = Path(root).expanduser()
@@ -418,6 +496,12 @@ def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
             full_path = workspace_root / rel_path
             if full_path.exists():
                 say(f"  {rel_path} exists")
+                if section == "external-code":
+                    changes, ok = ensure_external(repo, full_path, dry_run)
+                    for what in changes:
+                        say(f"    {'[dry-run] Would set ' if dry_run else ''}{what}")
+                    if not ok:
+                        failed += 1
                 continue
 
             if dry_run:
@@ -653,10 +737,18 @@ def config_add(args):
             added_org = parts[1]
     write_config(new)
 
+    remotes, remotes_ok = [], True
+    if section == "external-code" and (workspace_root / path).exists():
+        remotes, remotes_ok = ensure_external(entry, workspace_root / path)
+
     say("Repo in config")
     say(f"  added    {section}.repos  {path}")
     if added_org:
         say(f"  added    code.orgs  {added_org}")
+    for what in remotes:
+        say(f"  set      {what}")
+    if not remotes_ok:
+        sys.exit(EXIT_FAILED)
     say()
     if (workspace_root / path).exists():
         say("See it with:")
@@ -734,6 +826,290 @@ def cmd_scan(args):
     if no_remote:
         say()
         say("A repo with no remote exists only on this disk. Push it to a remote to back it up and add it to config.")
+
+
+def workspace_path(workspace_root, arg):
+    """A path argument as an absolute, normalized path. Relative paths are relative to the workspace root."""
+    path = Path(arg).expanduser()
+    if not path.is_absolute():
+        path = workspace_root / path
+    return Path(os.path.normpath(path))
+
+
+def inside(path, root):
+    """Whether path is root or inside it, comparing normalized paths without following symlinks."""
+    return path == root or str(path).startswith(str(root).rstrip(os.sep) + os.sep)
+
+
+def same_disk(a, b):
+    """Whether a rename from a to inside b stays on one filesystem."""
+    while not b.exists():
+        b = b.parent
+    return os.stat(a, follow_symlinks=False).st_dev == os.stat(b).st_dev
+
+
+def find_move_problems(source, workspace_root):
+    """Things that remember source's absolute path and will break if it moves.
+
+    Checks only filesystem facts, never any particular tool's internals (ADR-0012).
+    """
+    findings = []
+
+    def add(kind, path, detail):
+        rel = Path(path).relative_to(workspace_root).as_posix()
+        findings.append({"kind": kind, "path": rel, "detail": detail})
+
+    git = source / ".git"
+    if git.is_file():
+        add("worktree", source, "is a linked git worktree, and git records its path")
+    elif (git / "worktrees").is_dir() and any((git / "worktrees").iterdir()):
+        add("worktree", source, "has linked git worktrees that record its path")
+
+    needle = str(source).encode()
+    scanned = 0
+    for dirpath, dirnames, filenames in os.walk(source):
+        here = Path(dirpath)
+        if "pyvenv.cfg" in filenames:
+            add("venv", here, "a Python virtual environment stores absolute paths and needs recreating")
+            dirnames[:] = []
+            continue
+        for name in dirnames + filenames:
+            entry = here / name
+            if entry.is_symlink():
+                target = os.readlink(entry)
+                if os.path.isabs(target) and inside(Path(os.path.normpath(target)), source):
+                    add("symlink", entry, f"points to {target} by absolute path")
+        dirnames[:] = [d for d in dirnames if d not in MOVE_SKIP_DIRS]
+        if ".envrc" in filenames:
+            add("envrc", here / ".envrc", "direnv has to allow it again at the new path")
+        for name in filenames:
+            path = here / name
+            if path.is_symlink() or scanned >= MOVE_SCAN_MAX_FILES:
+                continue
+            try:
+                if path.stat().st_size > MOVE_SCAN_MAX_BYTES:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            scanned += 1
+            if b"\0" not in data[:8192] and needle in data:
+                add("absolute-path", path, "contains the folder's absolute path")
+
+    # Symlinks elsewhere in the workspace that point into the folder
+    for dirpath, dirnames, filenames in os.walk(workspace_root):
+        here = Path(dirpath)
+        if inside(here, source):
+            dirnames[:] = []
+            continue
+        for name in dirnames + filenames:
+            entry = here / name
+            if entry.is_symlink() and not inside(entry, source):
+                target = os.readlink(entry)
+                if not os.path.isabs(target):
+                    target = os.path.join(here, target)
+                if inside(Path(os.path.normpath(target)), source):
+                    add("symlink", entry, "points into the folder")
+        depth = len(here.relative_to(workspace_root).parts)
+        dirnames[:] = [
+            d for d in dirnames
+            if depth < MOVE_SYMLINK_DEPTH
+            and d not in MOVE_SKIP_DIRS
+            and not (here / d).is_symlink()
+            and not (here / d / "pyvenv.cfg").exists()
+        ]
+    return findings
+
+
+def moved_config(config, source_rel, dest_rel):
+    """The config after moving source_rel to dest_rel, and what moved in it.
+
+    Repos inside the folder move with it, between sections if needed. Refuses
+    before anything moves if config couldn't record the new path.
+    """
+    new = copy.deepcopy(config)
+    moves = []
+    for section in REPO_SECTIONS:
+        for repo in list(new.get(section, {}).get("repos", [])):
+            path = repo["path"].rstrip("/")
+            if path != source_rel and not path.startswith(source_rel + "/"):
+                continue
+            new_path = dest_rel + path[len(source_rel):]
+            parts = new_path.split("/")
+            new_section = parts[0]
+            if new_section not in REPO_SECTIONS or (new_section == "code" and len(parts) < 3):
+                refuse(
+                    f"Config can't keep a repo at {new_path}",
+                    [f"{section}.repos has {path}, and repos live under "
+                     f"{', '.join(s + '/' for s in REPO_SECTIONS)} (code repos under code/<org>/)"],
+                    "Move it somewhere config can record, or remove it from config first with",
+                    f"workspace config remove {path}",
+                    code=EXIT_CANNOT_RUN,
+                )
+            repo["path"] = new_path
+            if new_section != section:
+                new[section]["repos"].remove(repo)
+                new.setdefault(new_section, {}).setdefault("repos", []).append(repo)
+            if new_section == "external-code":
+                repo.setdefault("mode", DEFAULT_EXTERNAL_MODE)
+            else:
+                repo.pop("mode", None)
+                repo.pop("upstream", None)
+            if new_section == "code" and parts[1] not in new["code"].setdefault("orgs", []):
+                new["code"]["orgs"].append(parts[1])
+            moves.append({"path_from": path, "path_to": new_path, "section_from": section, "section_to": new_section})
+    return new, moves
+
+
+def cmd_move(args):
+    """Move a folder in the workspace. Only renames; never overwrites, copies, or deletes."""
+    config = load_config()
+    workspace_root = Path(os.path.normpath(get_workspace_root(config)))
+    source = workspace_path(workspace_root, args.source)
+    dest = workspace_path(workspace_root, args.dest)
+
+    for path, given in ((source, args.source), (dest, args.dest)):
+        if path == workspace_root or not inside(path, workspace_root):
+            refuse(
+                f"{given} isn't inside the workspace",
+                [f"the workspace root is {workspace_root}; paths are relative to it, like paths in config"],
+                "See usage with",
+                "workspace move --help",
+                code=EXIT_CANNOT_RUN,
+            )
+    source_rel = source.relative_to(workspace_root).as_posix()
+    dest_rel = dest.relative_to(workspace_root).as_posix()
+
+    if not (source.exists() or source.is_symlink()):
+        refuse(
+            f"Nothing to move at {source_rel}",
+            lead="See what the workspace holds with",
+            command="workspace status",
+            code=EXIT_CANNOT_RUN,
+        )
+    if inside(dest, source):
+        refuse(f"Can't move {source_rel} into itself", [f"{dest_rel} is inside it"], code=EXIT_CANNOT_RUN)
+    if dest.exists() or dest.is_symlink():
+        refuse(
+            f"{dest_rel} already exists",
+            ["workspace move never overwrites or merges folders"],
+            "Pick a destination that doesn't exist yet, or move what's there first.",
+        )
+    if not same_disk(source, dest.parent):
+        refuse(
+            f"Can't move {source_rel} to another disk",
+            [f"{dest_rel} is on a different disk, and workspace move only renames; it never copies and deletes"],
+            "Copy it yourself, and keep the original until the copy is checked.",
+        )
+
+    new_config, config_moves = moved_config(config, source_rel, dest_rel)
+    check_config(new_config)
+    findings = find_move_problems(source, workspace_root)
+    record = {
+        "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "machine": get_machine_name(config),
+        "workspace_root": str(workspace_root),
+        "from": source_rel,
+        "to": dest_rel,
+        "from_abs": str(source),
+        "to_abs": str(dest),
+        "dry_run": bool(args.dry_run),
+        "findings": findings,
+        "forced": bool(args.force and findings),
+        "config": config_moves,
+        "remotes": [],
+    }
+    move_command = f"workspace move {source_rel} {dest_rel}" + (" --force" if findings else "")
+
+    def finding_lines():
+        lines = [f"{f['kind']:14} {f['path']}: {f['detail']}" for f in findings[:MOVE_REPORT_LIMIT]]
+        if len(findings) > MOVE_REPORT_LIMIT:
+            lines.append(f"and {len(findings) - MOVE_REPORT_LIMIT} more (see --dry-run --json)")
+        return lines
+
+    def config_lines():
+        return [
+            f"config    {m['section_from']}.repos {m['path_from']} -> {m['section_to']}.repos {m['path_to']}"
+            for m in config_moves
+        ]
+
+    if args.dry_run:
+        if args.json:
+            print(json.dumps(record, indent=2))
+            return
+        say("Would move")
+        say(f"  from      {source_rel}")
+        say(f"  to        {dest_rel}")
+        for line in config_lines():
+            say(f"  {line}")
+        for line in finding_lines():
+            say(f"  finding   {line}")
+        say(f"  note      {OTHER_TOOLS_NOTE}")
+        say()
+        say("Move it with:" if not findings else "Move it, accepting what it found, with:")
+        say(f"  {move_command}")
+        return
+
+    if findings and not args.force:
+        refuse(
+            f"Moving {source_rel} would break things that remember its path",
+            finding_lines() + [OTHER_TOOLS_NOTE],
+            "Move it anyway with",
+            move_command,
+        )
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.rename(source, dest)
+    except OSError as e:
+        refuse(f"Couldn't move {source_rel}", [str(e)])
+    if config_moves:
+        write_config(new_config)
+
+    remotes_ok = True
+    for move in config_moves:
+        moved = workspace_root / move["path_to"]
+        if not moved.exists():
+            continue
+        if move["section_to"] == "external-code":
+            repo = next(r for _, r in configured_repos(new_config) if r["path"] == move["path_to"])
+            changes, ok = ensure_external(repo, moved)
+        elif move["section_from"] == "external-code":
+            changes, ok = restore_push(moved)
+        else:
+            continue
+        record["remotes"] += [f"{move['path_to']}: {what}" for what in changes]
+        remotes_ok = remotes_ok and ok
+
+    logged = True
+    try:
+        MOVE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(MOVE_LOG, "a") as log:
+            log.write(json.dumps(record) + "\n")
+    except OSError as e:
+        logged = False
+        say(f"Error: couldn't write the move log {MOVE_LOG}: {e}")
+
+    if args.json:
+        print(json.dumps(record, indent=2))
+    else:
+        say("Moved")
+        say(f"  from      {source_rel}")
+        say(f"  to        {dest_rel}")
+        for line in config_lines():
+            say(f"  {line}")
+        for what in record["remotes"]:
+            say(f"  remotes   {what}")
+        for line in (finding_lines() if args.force else []):
+            say(f"  accepted  {line}")
+        if logged:
+            say(f"  logged    {MOVE_LOG}")
+        say(f"  note      {OTHER_TOOLS_NOTE}")
+        say()
+        say("Undo it with:")
+        say(f"  workspace move {dest_rel} {source_rel}" + (" --force" if findings else ""))
+    if not (logged and remotes_ok):
+        sys.exit(EXIT_FAILED)
 
 
 def cmd_pull(args):
@@ -980,6 +1356,9 @@ CONFIGURATION
   config              Create, show, and edit the config
   scan                Find repos in the workspace that the config doesn't list
 
+REORGANIZE
+  move                Move a folder in the workspace, safely
+
 GETTING STARTED
   init                Create the directory tree and clone repos
   help                Show help for a command
@@ -1017,8 +1396,9 @@ NOTES
   Needs a config first. To create one:
     workspace config init
   Existing directories and repos are left alone, so init is safe to re-run.
-  External repos are set up by mode when cloned: push disabled for read and
-  use; for contrib, an upstream remote that can't be pushed to.
+  External repos get remotes for their mode: push disabled for read and use;
+  for contrib, an upstream remote that can't be pushed to. Repos already
+  cloned are brought in line, changing only what differs.
   Writes external-code/CLAUDE.md, a guard for AI agents, unless one exists.
   Studio repos are never cloned; studio/ only gets its category directories.
   Cloning needs a network.
@@ -1066,6 +1446,7 @@ NOTES
   clone and download need a network.
   Without --path, add uses the path of a matching clone already in the
   workspace, or external-code/<name> when --mode is given.
+  Adding an external repo that's already cloned sets its remotes for its mode.
   add also adds a new org to code.orgs.
   add and remove rewrite config.json as 2-space JSON, through the symlink if
   config.json is one.
@@ -1171,6 +1552,40 @@ NOTES
 EXIT CODES
   0 fine, including nothing found   2 bad usage, or no usable config
 """,
+    "move": """\
+Move a folder in the workspace, without ever deleting or overwriting anything.
+
+USAGE
+  workspace move <from> <to> [--dry-run] [--force] [--json]
+
+FLAGS
+  -n, --dry-run       Show what would happen, including what would break
+  --force             Move even though something remembers the old path
+  --json              Print the move record as JSON
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace move code/third-party/some-lib external-code/some-lib --dry-run
+  $ workspace move code/third-party/some-lib external-code/some-lib
+
+NOTES
+  Paths are relative to the workspace root, like paths in config.
+  Only ever renames: never overwrites, never merges folders, never copies
+  between disks, never deletes. --force doesn't change any of that.
+  Refuses when something remembers the folder's path: a Python virtual
+  environment, an .envrc, git worktrees, symlinks pointing in, or files that
+  contain the path. --force moves it anyway. Other tools, such as editors and
+  AI agents, may remember the path too; that never causes a refusal.
+  Moves config entries for repos inside the folder. Repos that end up in
+  external-code/ get remotes for their mode; repos leaving it can push again.
+  Logs every move in ~/.local/state/workspace-manager/moves.jsonl. To undo a
+  move, move it back.
+
+EXIT CODES
+  0 moved, or a dry run
+  1 refused: findings without --force, the destination exists, or another disk
+  2 bad usage, a path outside the workspace, or no usable config
+""",
     "help": """\
 Show help for workspace or one of its commands.
 
@@ -1197,6 +1612,7 @@ USAGE = {
     "pull": "workspace pull [<section>]",
     "validate": "workspace validate [--json]",
     "scan": "workspace scan [--json]",
+    "move": "workspace move <from> <to> [--dry-run] [--force] [--json]",
     "help": "workspace help [<command>]",
 }
 
@@ -1268,6 +1684,13 @@ def build_parser():
     scan_parser = add("scan")
     scan_parser.add_argument("--json", action="store_true")
 
+    move_parser = add("move")
+    move_parser.add_argument("source", metavar="<from>")
+    move_parser.add_argument("dest", metavar="<to>")
+    move_parser.add_argument("-n", "--dry-run", action="store_true")
+    move_parser.add_argument("--force", action="store_true")
+    move_parser.add_argument("--json", action="store_true")
+
     help_parser = add("help")
     help_parser.add_argument(
         "topic",
@@ -1299,6 +1722,8 @@ def main(argv=None):
         cmd_validate(args)
     elif args.command == "scan":
         cmd_scan(args)
+    elif args.command == "move":
+        cmd_move(args)
 
 
 if __name__ == "__main__":

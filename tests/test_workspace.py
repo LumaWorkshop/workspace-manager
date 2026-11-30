@@ -12,7 +12,9 @@ SAFETY ARCHITECTURE:
   3. CONFIG_DIR, CONFIG_FILE, and ENV_FILE are redirected to an empty temp
      directory, so no test can read or write the user's real config
      (~/.config/workspace-manager). Tests that need config patch these themselves.
-  4. Individual tests that call cmd_init must ALSO patch CONFIG_DIR and
+  4. os.rename refuses to move anything from the real workspace, and the
+     move log is redirected to a temp file
+  5. Individual tests that call cmd_init must ALSO patch CONFIG_DIR and
      CONFIG_FILE to point inside a temp directory
 
   These guards are removed in tearDownModule(). If a test needs real
@@ -62,6 +64,19 @@ def safe_shutil_move(src, dst):
     return _original_shutil_move(src, dst)
 
 
+_original_os_rename = os.rename
+
+
+def safe_os_rename(src, dst, *args, **kwargs):
+    """An os.rename replacement that refuses to move anything from the real workspace."""
+    if str(Path(src).resolve()).startswith(str(REAL_WORKSPACE_ROOT)):
+        raise RuntimeError(
+            f"TEST SAFETY: os.rename tried to move real workspace files!\n"
+            f"  src: {src}\n  dst: {dst}"
+        )
+    return _original_os_rename(src, dst, *args, **kwargs)
+
+
 def safe_subprocess_run(*args, **kwargs):
     """A subprocess.run replacement that blocks all real command execution."""
     raise RuntimeError(
@@ -82,6 +97,8 @@ def setUpModule():
         patch.object(ws, "CONFIG_DIR", guard_config),
         patch.object(ws, "CONFIG_FILE", guard_config / "config.json"),
         patch.object(ws, "ENV_FILE", guard_config / ".env"),
+        patch.object(ws, "MOVE_LOG", Path(_guard_config_dir.name) / "state" / "moves.jsonl"),
+        patch.object(os, "rename", side_effect=safe_os_rename),
     ])
     for p in _global_patches:
         p.start()
@@ -217,6 +234,14 @@ class TestSafety(SafeTestCase):
                 str(path).startswith(str(REAL_CONFIG_DIR)),
                 f"{path} points at the real config dir",
             )
+
+    def test_os_rename_blocks_real_workspace(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            os.rename(str(REAL_PROJECT_ROOT), "/tmp/evil")
+        self.assertIn("TEST SAFETY", str(ctx.exception))
+
+    def test_move_log_redirected(self):
+        self.assertFalse(str(ws.MOVE_LOG).startswith(str(Path.home())))
 
     def test_subprocess_run_blocks_unpatched(self):
         """subprocess.run should raise if called without a test-level mock."""
@@ -917,7 +942,7 @@ class TestErrorHandling(SafeTestCase):
 class TestHelp(SafeTestCase):
     """Help pages follow the command-line-interface bundle's style guide."""
 
-    LISTING_SECTIONS = {"CORE COMMANDS", "CONFIGURATION", "GETTING STARTED", "FLAGS",
+    LISTING_SECTIONS = {"CORE COMMANDS", "CONFIGURATION", "REORGANIZE", "GETTING STARTED", "FLAGS",
                         "CREATE A CONFIG", "VIEW AND EDIT", "REPOS"}
 
     def run_main(self, argv):
@@ -953,7 +978,7 @@ class TestHelp(SafeTestCase):
 
     def test_top_level_lists_exactly_the_real_commands(self):
         _, commands = ws.build_parser()
-        listed = self.listed_names(ws.HELP[None], {"CORE COMMANDS", "CONFIGURATION", "GETTING STARTED"})
+        listed = self.listed_names(ws.HELP[None], {"CORE COMMANDS", "CONFIGURATION", "REORGANIZE", "GETTING STARTED"})
         self.assertEqual(sorted(listed), sorted(commands))
 
     def test_config_page_lists_exactly_the_real_actions(self):
@@ -1232,11 +1257,12 @@ class TestExternalCode(SafeTestCase):
                 failed = ws.clone_repos(config, Path(tmpdir), {"code", "notebooks", "knowledge"}, {}, dry_run=False)
             self.assertEqual(failed, 1)
 
-    def test_existing_clones_are_left_alone(self):
+    def test_existing_clones_are_not_recloned_but_get_their_remotes(self):
         with TemporaryDirectory() as tmpdir:
             (Path(tmpdir) / "external-code" / "lib").mkdir(parents=True)
             _, mock_run = self.clone(tmpdir, {"url": "https://x/lib.git", "path": "external-code/lib"})
-            mock_run.assert_not_called()
+            self.assertEqual(self.git_calls(mock_run, "clone"), [])
+            self.assertEqual(len(self.git_calls(mock_run, "set-url", "--push", "origin")), 1)
 
     def test_init_writes_guard(self):
         with TemporaryDirectory() as tmpdir:
@@ -1556,6 +1582,347 @@ class TestJsonOutput(ConfigFileTestCase):
         data = json.loads(out)
         self.assertEqual(set(data), {"errors", "warnings"})
         self.assertTrue(any("Missing directory" in e for e in data["errors"]))
+
+
+
+class FakeGit:
+    """A subprocess.run stand-in that keeps each repo's remotes, so remote commands can be checked by effect."""
+
+    def __init__(self, remotes=None):
+        # {path: {name: {"fetch": url, "push": url or None}}}
+        self.remotes = {path: {n: dict(r) for n, r in rs.items()} for path, rs in (remotes or {}).items()}
+        self.calls = []
+
+    def changes(self):
+        return [c for c in self.calls if "get-url" not in c]
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(cmd[3:])
+        repo = self.remotes.setdefault(cmd[2], {})
+        args = cmd[3:]
+        ok = MagicMock(returncode=0, stdout="", stderr="")
+        fail = MagicMock(returncode=2, stdout="", stderr="error: No such remote")
+        if args[:2] == ["remote", "get-url"]:
+            push = args[2] == "--push"
+            name = args[-1]
+            if name not in repo:
+                return fail
+            r = repo[name]
+            return MagicMock(returncode=0, stdout=((r["push"] or r["fetch"]) if push else r["fetch"]) + "\n", stderr="")
+        if args[:2] == ["remote", "add"]:
+            repo[args[2]] = {"fetch": args[3], "push": None}
+        elif args[:3] == ["remote", "set-url", "--push"]:
+            if args[3] not in repo:
+                return fail
+            repo[args[3]]["push"] = args[4]
+        elif args[:2] == ["remote", "set-url"]:
+            repo[args[2]] = {"fetch": args[3], "push": None}
+        elif args[:2] == ["config", "--unset-all"]:
+            repo["origin"]["push"] = None
+        return ok
+
+
+class TestEnsureExternal(SafeTestCase):
+    """Existing external-code clones are brought in line with their mode, changing only what differs."""
+
+    PATH = "/w/external-code/lib"
+
+    def ensure(self, repo, remotes, dry_run=False):
+        git = FakeGit({self.PATH: remotes})
+        with patch("subprocess.run", side_effect=git), redirect_stderr(io.StringIO()):
+            changes, ok = ws.ensure_external(repo, Path(self.PATH), dry_run)
+        return changes, ok, git
+
+    def test_read_disables_push(self):
+        changes, ok, git = self.ensure({"mode": "read"}, {"origin": {"fetch": "u", "push": None}})
+        self.assertTrue(ok)
+        self.assertEqual(changes, ["push to origin disabled"])
+        self.assertEqual(git.remotes[self.PATH]["origin"]["push"], ws.PUSH_DISABLED)
+
+    def test_already_right_changes_nothing(self):
+        for repo, remotes in [
+            ({"mode": "use"}, {"origin": {"fetch": "u", "push": ws.PUSH_DISABLED}}),
+            ({"mode": "contrib", "upstream": "t"},
+             {"origin": {"fetch": "u", "push": None}, "upstream": {"fetch": "t", "push": ws.PUSH_DISABLED}}),
+        ]:
+            with self.subTest(repo["mode"]):
+                changes, ok, git = self.ensure(repo, remotes)
+                self.assertEqual((changes, ok), ([], True))
+                self.assertEqual(git.changes(), [])
+
+    def test_contrib_adds_upstream_and_reenables_origin(self):
+        changes, ok, git = self.ensure(
+            {"mode": "contrib", "upstream": "https://x/them/lib.git"},
+            {"origin": {"fetch": "git@x:you/lib.git", "push": ws.PUSH_DISABLED}})
+        self.assertTrue(ok)
+        remotes = git.remotes[self.PATH]
+        self.assertIsNone(remotes["origin"]["push"])
+        self.assertEqual(remotes["upstream"], {"fetch": "https://x/them/lib.git", "push": ws.PUSH_DISABLED})
+        self.assertEqual(changes, ["push to origin enabled", "upstream https://x/them/lib.git added",
+                                   "push to upstream disabled"])
+
+    def test_contrib_fixes_a_wrong_upstream(self):
+        _, _, git = self.ensure({"mode": "contrib", "upstream": "right"},
+                                {"origin": {"fetch": "u", "push": None}, "upstream": {"fetch": "wrong", "push": None}})
+        self.assertEqual(git.remotes[self.PATH]["upstream"], {"fetch": "right", "push": ws.PUSH_DISABLED})
+
+    def test_dry_run_reports_and_changes_nothing(self):
+        changes, ok, git = self.ensure({"mode": "read"}, {"origin": {"fetch": "u", "push": None}}, dry_run=True)
+        self.assertEqual(changes, ["push to origin disabled"])
+        self.assertEqual(git.changes(), [])
+
+    def test_git_failure_is_reported(self):
+        changes, ok, _ = self.ensure({"mode": "read"}, {})  # no origin remote at all
+        self.assertFalse(ok)
+
+    def test_config_add_sets_remotes_of_an_external_clone_on_disk(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "external-code" / "lib" / ".git").mkdir(parents=True)
+            config_file = root / "config.json"
+            config_file.write_text(json.dumps({"workspace_root": str(root)}))
+            path = str(root / "external-code" / "lib")
+            git = FakeGit({path: {"origin": {"fetch": "https://x/them/lib.git", "push": None}}})
+            err = io.StringIO()
+            with patch.object(ws, "CONFIG_FILE", config_file), patch("subprocess.run", side_effect=git), \
+                 redirect_stderr(err):
+                ws.main(["config", "add", "https://x/them/lib.git", "--mode", "read"])
+            self.assertEqual(git.remotes[path]["origin"]["push"], ws.PUSH_DISABLED)
+            self.assertIn("push to origin disabled", err.getvalue())
+
+
+class TestMove(ConfigFileTestCase):
+    """workspace move: rename only, refuse on findings until --force, log every move (ADR-0012)."""
+
+    def make(self, path, files=()):
+        folder = self.root / path
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, text in files:
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+        return folder
+
+    def log(self):
+        if not ws.MOVE_LOG.exists():
+            return []
+        return [json.loads(line) for line in ws.MOVE_LOG.read_text().splitlines()]
+
+    def setUp(self):
+        super().setUp()
+        log_patch = patch.object(ws, "MOVE_LOG", self.root / "state" / "moves.jsonl")
+        log_patch.start()
+        self.patches.append(log_patch)
+
+    def test_moves_and_logs(self):
+        self.make("notebooks/a", [("notes.md", "hi")])
+        code, out, err = self.run_cli(["move", "notebooks/a", "notebooks/b"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertFalse((self.root / "notebooks/a").exists())
+        self.assertEqual((self.root / "notebooks/b/notes.md").read_text(), "hi")
+        self.assertTrue(err.startswith("Moved\n"), err)
+        self.assertIn("workspace move notebooks/b notebooks/a", err)
+        [entry] = self.log()
+        self.assertEqual((entry["from"], entry["to"], entry["forced"], entry["dry_run"]),
+                         ("notebooks/a", "notebooks/b", False, False))
+        self.assertEqual(entry["from_abs"], str(self.root / "notebooks/a"))
+
+    def test_creates_the_destination_parent(self):
+        self.make("scratch/a")
+        self.assertEqual(self.run_cli(["move", "scratch/a", "knowledge/new/a"])[0], 0)
+        self.assertTrue((self.root / "knowledge/new/a").is_dir())
+
+    def test_never_overwrites(self):
+        self.make("scratch/a", [("x", "source")])
+        self.make("scratch/b", [("x", "kept")])
+        code, _, err = self.run_cli(["move", "scratch/a", "scratch/b", "--force"])
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertEqual((self.root / "scratch/b/x").read_text(), "kept")
+        self.assertTrue((self.root / "scratch/a/x").exists())
+        self.assertEqual(self.log(), [])
+
+    def test_never_replaces_an_empty_folder_or_a_file(self):
+        # A rename silently replaces both, so only the check stands in the way.
+        self.make("scratch/a", [("x", "source")])
+        self.make("scratch/empty")
+        self.make("scratch/files", [("one.txt", "mine"), ("two.txt", "kept")])
+        for argv, survivor in [
+            (["move", "scratch/a", "scratch/empty", "--force"], self.root / "scratch/empty"),
+            (["move", "scratch/files/one.txt", "scratch/files/two.txt", "--force"], self.root / "scratch/files/two.txt"),
+        ]:
+            with self.subTest(argv[2]):
+                code, _, err = self.run_cli(argv)
+                self.assertEqual(code, ws.EXIT_FAILED)
+                self.assertIn("already exists", err)
+                self.assertTrue(survivor.exists())
+        self.assertEqual((self.root / "scratch/files/two.txt").read_text(), "kept")
+        self.assertEqual((self.root / "scratch/a/x").read_text(), "source")
+        self.assertEqual(self.log(), [])
+
+    def test_refuses_another_disk_even_with_force(self):
+        self.make("scratch/a")
+        with patch.object(ws, "same_disk", return_value=False):
+            code, _, err = self.run_cli(["move", "scratch/a", "scratch/b", "--force"])
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertIn("another disk", err)
+        self.assertTrue((self.root / "scratch/a").exists())
+
+    def test_refuses_paths_outside_the_workspace(self):
+        self.make("scratch/a")
+        for argv in (["move", "scratch/a", "../elsewhere"], ["move", "/tmp", "scratch/b"],
+                     ["move", "scratch/a", str(self.root)]):
+            with self.subTest(argv):
+                code, _, err = self.run_cli(argv + ["--force"])
+                self.assertEqual(code, ws.EXIT_CANNOT_RUN)
+                self.assertIn("isn't inside the workspace", err)
+        self.assertTrue((self.root / "scratch/a").exists())
+
+    def test_refuses_missing_source_and_moving_into_itself(self):
+        self.make("scratch/a")
+        self.assertEqual(self.run_cli(["move", "scratch/nope", "scratch/b"])[0], ws.EXIT_CANNOT_RUN)
+        self.assertEqual(self.run_cli(["move", "scratch/a", "scratch/a/inner"])[0], ws.EXIT_CANNOT_RUN)
+
+    def test_findings_refuse_until_force(self):
+        self.make("code/personal/app", [(".venv/pyvenv.cfg", "home = /usr"), (".envrc", "use python")])
+        code, out, err = self.run_cli(["move", "code/personal/app", "code/personal/app2"])
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertTrue((self.root / "code/personal/app").exists())
+        self.assertIn("venv", err)
+        self.assertIn("envrc", err)
+        self.assertIn("workspace move code/personal/app code/personal/app2 --force", err)
+        self.assertEqual(self.log(), [])
+
+        code, _, err = self.run_cli(["move", "code/personal/app", "code/personal/app2", "--force"])
+        self.assertEqual(code, 0)
+        self.assertIn("accepted", err)
+        [entry] = self.log()
+        self.assertTrue(entry["forced"])
+        self.assertEqual(sorted(f["kind"] for f in entry["findings"]), ["envrc", "venv"])
+
+    def test_the_other_tools_note_never_refuses(self):
+        self.make("scratch/a", [("notes.md", "nothing path-sensitive")])
+        code, _, err = self.run_cli(["move", "scratch/a", "scratch/b"])
+        self.assertEqual(code, 0)
+        self.assertIn("other tools", err)
+
+    def test_each_detection(self):
+        self.make("code/personal/app", [("build.sh", f"cd {self.root / 'code/personal/app'}")])
+        app = self.root / "code/personal/app"
+        (app / ".git").write_text("gitdir: /elsewhere/.git/worktrees/app")
+        (self.root / "scratch").mkdir()
+        (self.root / "scratch" / "link-to-app").symlink_to(app)
+        (app / "abs-link").symlink_to(app / "build.sh")
+        _, out, _ = self.run_cli(["move", "code/personal/app", "code/personal/app2", "--dry-run", "--json"])
+        kinds = sorted((f["kind"], f["path"]) for f in json.loads(out)["findings"])
+        self.assertEqual(kinds, [
+            ("absolute-path", "code/personal/app/build.sh"),
+            ("symlink", "code/personal/app/abs-link"),
+            ("symlink", "scratch/link-to-app"),
+            ("worktree", "code/personal/app"),
+        ])
+
+    def test_linked_worktrees_are_found(self):
+        self.make("code/personal/app", [(".git/worktrees/feature/gitdir", "/elsewhere/feature/.git")])
+        _, out, _ = self.run_cli(["move", "code/personal/app", "code/personal/app2", "--dry-run", "--json"])
+        self.assertEqual([f["kind"] for f in json.loads(out)["findings"]], ["worktree"])
+
+    def test_dry_run_moves_and_logs_nothing(self):
+        self.make("code/personal/app", [(".venv/pyvenv.cfg", "home = /usr")])
+        code, out, err = self.run_cli(["move", "code/personal/app", "code/personal/b", "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertTrue((self.root / "code/personal/app").exists())
+        self.assertEqual(self.log(), [])
+        self.assertTrue(err.startswith("Would move\n"), err)
+        self.assertIn("--force", err)
+
+    def test_moves_a_configured_repo_between_sections(self):
+        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"orgs": ["third-party"], "repos": [
+            {"url": "https://x/them/lib.git", "path": "code/third-party/lib"}]}})
+        lib = self.make("code/third-party/lib")
+        (lib / ".git").mkdir()
+        git = FakeGit({str(self.root / "external-code/lib"): {"origin": {"fetch": "https://x/them/lib.git", "push": None}}})
+        out, err = io.StringIO(), io.StringIO()
+        with patch("subprocess.run", side_effect=git), redirect_stdout(out), redirect_stderr(err):
+            ws.main(["move", "code/third-party/lib", "external-code/lib"])
+        config = self.read()
+        self.assertEqual(config["code"]["repos"], [])
+        self.assertEqual(config["external-code"]["repos"],
+                         [{"url": "https://x/them/lib.git", "path": "external-code/lib", "mode": "read"}])
+        self.assertEqual(git.remotes[str(self.root / "external-code/lib")]["origin"]["push"], ws.PUSH_DISABLED)
+        self.assertEqual(self.log()[0]["config"], [{"path_from": "code/third-party/lib", "path_to": "external-code/lib",
+                                                    "section_from": "code", "section_to": "external-code"}])
+
+    def test_moving_out_of_external_code_restores_push(self):
+        self.write({"machine": "m", "workspace_root": str(self.root), "external-code": {"repos": [
+            {"url": "u", "path": "external-code/lib", "mode": "read"}]}})
+        self.make("external-code/lib")
+        path = str(self.root / "code/personal/lib")
+        git = FakeGit({path: {"origin": {"fetch": "u", "push": ws.PUSH_DISABLED}}})
+        with patch("subprocess.run", side_effect=git), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            ws.main(["move", "external-code/lib", "code/personal/lib"])
+        self.assertIsNone(git.remotes[path]["origin"]["push"])
+        self.assertEqual(self.log()[0]["remotes"], ["code/personal/lib: push to origin enabled"])
+
+    def test_undo_command_includes_force_when_there_were_findings(self):
+        self.make("code/personal/app", [(".venv/pyvenv.cfg", "")])
+        _, _, err = self.run_cli(["move", "code/personal/app", "code/personal/b", "--force"])
+        self.assertIn("  workspace move code/personal/b code/personal/app --force\n", err)
+
+    def test_moving_out_of_external_code_drops_mode_and_upstream(self):
+        self.write({"machine": "m", "workspace_root": str(self.root), "external-code": {"repos": [
+            {"url": "u", "upstream": "t", "path": "external-code/lib", "mode": "contrib"}]}})
+        self.make("external-code/lib")
+        self.assertEqual(self.run_cli(["move", "external-code/lib", "code/personal/lib"])[0], 0)
+        self.assertEqual(self.read()["code"]["repos"], [{"url": "u", "path": "code/personal/lib"}])
+        self.assertEqual(self.read()["code"]["orgs"], ["personal"])
+
+    def test_moves_every_repo_inside_a_folder(self):
+        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"orgs": ["old"], "repos": [
+            {"url": "u1", "path": "code/old/a"}, {"url": "u2", "path": "code/old/b"},
+            {"url": "u3", "path": "code/older/c"}]}})
+        self.make("code/old/a")
+        self.make("code/old/b")
+        self.assertEqual(self.run_cli(["move", "code/old", "code/new"])[0], 0)
+        paths = [r["path"] for r in self.read()["code"]["repos"]]
+        self.assertEqual(paths, ["code/new/a", "code/new/b", "code/older/c"])
+        self.assertIn("new", self.read()["code"]["orgs"])
+
+    def test_refuses_before_moving_when_config_cant_follow(self):
+        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"repos": [
+            {"url": "u", "path": "code/personal/app"}]}})
+        self.make("code/personal/app")
+        before = self.config_file.read_bytes()
+        code, _, err = self.run_cli(["move", "code/personal/app", "scratch/app", "--force"])
+        self.assertEqual(code, ws.EXIT_CANNOT_RUN)
+        self.assertIn("workspace config remove code/personal/app", err)
+        self.assertTrue((self.root / "code/personal/app").exists())
+        self.assertEqual(self.config_file.read_bytes(), before)
+
+    def test_json_record(self):
+        self.make("scratch/a")
+        code, out, err = self.run_cli(["move", "scratch/a", "scratch/b", "--json"])
+        self.assertEqual((code, err), (0, ""))
+        record = json.loads(out)
+        self.assertEqual(set(record), {"time", "machine", "workspace_root", "from", "to", "from_abs", "to_abs",
+                                       "dry_run", "findings", "forced", "config", "remotes"})
+        self.assertEqual(record, self.log()[0])
+
+    def test_refusals_have_the_message_shape(self):
+        self.make("code/personal/app", [(".venv/pyvenv.cfg", "")])
+        self.make("scratch/taken")
+        for argv in (["move", "code/personal/app", "code/personal/b"],
+                     ["move", "code/personal/app", "scratch/taken"],
+                     ["move", "scratch/nope", "scratch/x"]):
+            with self.subTest(argv):
+                code, out, err = self.run_cli(argv)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                lines = err.splitlines()
+                self.assertFalse(lines[0].startswith(" "))
+                self.assertNotIn("`", err)
+                for i, line in enumerate(lines):
+                    if line.endswith(":") and not line.startswith(" "):
+                        self.assertTrue(lines[i + 1].startswith("  workspace "), err)
 
 
 if __name__ == "__main__":

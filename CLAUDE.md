@@ -62,7 +62,8 @@ Run the CLI from source: `uv run workspace <command>`
 
 Test safety architecture:
 - `setUpModule()` globally patches `shutil.move` and `subprocess.run`, and redirects `CONFIG_DIR`, `CONFIG_FILE`, and `ENV_FILE` to an empty temp dir so tests never touch the real `~/.config/workspace-manager`
-- `safe_shutil_move()` blocks any move from inside `~/Workspace`
+- `safe_shutil_move()` and `safe_os_rename()` block any move from inside `~/Workspace`
+- `MOVE_LOG` is redirected to a temp file, so tests never write the real move log
 - `safe_subprocess_run()` blocks any unpatched shell command
 - `SafeTestCase.tearDown()` asserts the real project still exists after every test
 - Tests that call `cmd_init` must patch `CONFIG_DIR` and `CONFIG_FILE` to point inside a temp directory
