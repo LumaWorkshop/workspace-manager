@@ -3,11 +3,6 @@
   "workspace_root": "~/Workspace",
   "dotfiles": "~/.local/share/chezmoi",
   "code": {
-    "orgs": [
-      "personal",
-      "org-1",
-      "org-2"
-    ],
     "repos": [
       {
         "url": "git@github.com:you/workspace-manager.git",
@@ -68,11 +63,12 @@
   },
   "machines": {
     "macbook-personal": {
-      "skip": []
+      "skip": [],
+      "skip_orgs": ["org-1"]
     },
     "macbook-work": {
       "skip": ["studio", "notebooks"],
-      "code_orgs": ["org-1"]
+      "only_orgs": ["org-1"]
     }
   }
 }

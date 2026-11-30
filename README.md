@@ -109,13 +109,13 @@ Config lives in `~/.config/workspace-manager/config.json` (or `$XDG_CONFIG_HOME/
 | `machine` | Name of this machine (used to look up per-machine settings); overridden by `WORKSPACE_MACHINE` env |
 | `workspace_root` | Path to workspace root (default: `~/Workspace`) |
 | `dotfiles` | Path to your dotfiles directory (default: `~/.local/share/chezmoi`) |
-| `code.orgs` | List of org directories to create under `code/` |
 | `code.repos` / `external-code.repos` / `notebooks.repos` / `knowledge.repos` | Repos to clone, each with `url` and `path` |
 | `external-code.repos[].mode` | `read` (default; push disabled), `contrib` (sending changes upstream), or `use` (loaded by path; push disabled) |
 | `external-code.repos[].upstream` | For `contrib`: the original repo, added as the `upstream` remote (push disabled) and fetched by `pull` |
 | `studio.categories` | Subdirectories to create under `studio/` |
 | `machines.<name>.skip` | Top-level directories to skip on this machine |
-| `machines.<name>.code_orgs` | Limit which code orgs are set up on this machine |
+| `machines.<name>.skip_orgs` | Orgs under `code/` this machine doesn't get; wins over `only_orgs` |
+| `machines.<name>.only_orgs` | The only orgs under `code/` this machine gets |
 
 </details>
 
