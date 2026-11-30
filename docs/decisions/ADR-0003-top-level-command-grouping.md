@@ -11,7 +11,8 @@ reopen_trigger: a new command is added, or usage shows the frequency order is wr
 ## Summary
 
 `workspace --help` lists `pull`, `status` and `validate` as core commands,
-`config` on its own, and `init` and `help` under getting started.
+`config` and `scan` under configuration, `move` under reorganize, and `init`
+and `help` under getting started.
 
 ## Problem
 
@@ -62,10 +63,10 @@ come first.
 and again only after the config changes. Run-once commands go under GETTING
 STARTED.
 
-**`config` is a different kind of act from the core loop.** It changes what the
-workspace should contain, while the core commands act on the workspace. One
-command in its own group is allowed when the group name says what kind of act
-it is.
+**CONFIGURATION is a different kind of act from the core loop.** `config`
+changes what the workspace should contain and `scan` checks it, while the core
+commands act on the workspace. **`move` is alone in its group,** which is
+allowed when the group name says what kind of act it is.
 
 ## Tradeoffs
 

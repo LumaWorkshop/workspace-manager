@@ -53,8 +53,10 @@ setup, so moving between modes never moves the folder:
 | Mode | For | Git setup |
 | --- | --- | --- |
 | `read` | reviewing or evaluating | push disabled |
-| `contrib` | sending changes upstream | `origin` is your fork, `upstream` is theirs |
+| `contrib` | sending changes upstream | `origin` is your fork, `upstream` is theirs with push disabled |
 | `use` | something with no installer that a project loads by path, such as an MCP server only distributed as source, or context files you `@import` | push disabled; `pull` keeps it current |
+
+A repo with no `mode` is `read`, the safest of the three.
 
 **Only code goes here.** Other people's non-code material goes where its kind
 of work goes: books and reference repos in `knowledge/`, footage and LUTs in
@@ -121,7 +123,8 @@ invites debate. "Whose repo is it?" doesn't.
   neighbors.
 - Contributing upstream happens outside `code/`, which feels odd at first.
 - A fork pushed under a work identity can't get that identity from its folder.
-  The tool has to set `user.email` per repo from an `identity` field.
+  Until the tool can set it (see Follow-up), `user.email` has to be set in that
+  clone by hand.
 - Breaking for existing configs that put repos under `code/third-party/`.
 
 ## Assumptions
@@ -137,10 +140,13 @@ invites debate. "Whose repo is it?" doesn't.
 
 ## Follow-up
 
-- Config and tool support: an `external-code` section with `mode`, `init`
-  setting remotes and push URLs and writing the guard `CLAUDE.md`, `pull` and
-  `status` aware of modes, and removing `third-party` from the example `code.orgs`.
-- Pinned versions for `use` repos (see `docs/open-questions.md`).
+- Done: the `external-code` section with `mode` and `upstream`; `init`,
+  `config add` and `move` setting remotes and push URLs, including on clones
+  that already exist; the guard `CLAUDE.md`; `mode` in `status`; and
+  `third-party` removed from the example `code.orgs`. `pull` treats every mode
+  the same, which is what `use` needs.
+- Not built: an `identity` field that sets `user.email` per repo.
+- Not built: pinned versions for `use` repos (see `docs/open-questions.md`).
 
 ## References
 

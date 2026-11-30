@@ -28,12 +28,16 @@ The reason is that almost nothing arrives as a clone any more:
 | CLI tools | `uv tool install`, `brew`, `npm -g` |
 | MCP servers | `npx` or `uvx` in `.mcp.json`, or `claude mcp add` |
 | Claude Code plugins and skills | plugin marketplaces, `~/.claude/skills/` |
-| Your own tools | `uv tool install -e`, as `workspace` itself is installed |
+| Your own tools | `uv tool install -e <path>` from your working copy |
 
 ## Decision
 
 We will remove `toolkits/` from the workspace layout, from the folders `init`
 creates, and from the config sections and `pull`.
+
+**An old config with `toolkits` repos is refused** with exit code 2, naming
+`external-code.repos` as where they go, rather than having its repos silently
+skipped.
 
 **Consuming means installing.** Anything with an installer is installed, not
 cloned.
@@ -67,8 +71,8 @@ clearest case of that.
 - Your own path-referenced files (context, hooks) are now loaded from their
   working copy in `code/`, so editing them changes every project that imports
   them right away. There's no separate published copy any more.
-- `docs/ai-tooling.md` and the examples built on `toolkits/` paths need
-  rewriting.
+- A config that still lists `toolkits` repos stops working until they're
+  moved to `external-code`.
 
 ## Assumptions
 
