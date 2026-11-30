@@ -10,9 +10,10 @@ reopen_trigger: a field has to change meaning or type, or a caller needs a forma
 
 ## Summary
 
-`status`, `validate` and `scan` take `--json` and print one JSON object to
-stdout. The shapes below are a contract: fields may be added, but none is
-renamed, removed, or changes type.
+`status`, `validate`, `scan` and `move` take `--json` and print one JSON object
+to stdout. From 1.0.0, the shapes below are a contract: fields may be added, but
+none is renamed, removed, or changes type. Before 1.0.0, we avoid breaking them
+but don't promise.
 
 ## Problem
 
@@ -34,7 +35,7 @@ We will print these shapes, as 2-space JSON, to stdout:
   "machine": "macbook-personal",
   "workspace_root": "/Users/you/Workspace",
   "config_dir": "/Users/you/.config/workspace-manager",
-  "config_repo": true,
+  "config_repo": "/Users/you/Workspace/code/personal/workspace-config",
   "directories": [{ "name": "code", "status": "ok" }],
   "repos": [
     { "section": "code", "path": "code/personal/app", "status": "ok" },
@@ -44,8 +45,12 @@ We will print these shapes, as 2-space JSON, to stdout:
 ```
 
 - `machine` is `null` when no machine name is set.
+- `config_repo` is the config repo's absolute path, with symlinks resolved, or
+  `null` when the config directory isn't a git repo. With `config_dir` linked to
+  a clone elsewhere, this is where that clone really is.
 - A directory's `status` is `ok`, `missing` or `skipped`.
-- A repo's `status` is `ok` or `missing`. Repos in skipped sections are left out.
+- A repo's `status` is `ok` or `missing`. Repos this machine doesn't get, through
+  `skip` or `code_orgs`, are left out.
 - `mode` appears only on `external-code` repos.
 
 **`workspace validate --json`**
@@ -68,7 +73,8 @@ We will print these shapes, as 2-space JSON, to stdout:
 **`workspace move --json`** prints the record it logs, defined in
 [ADR-0012](ADR-0012-workspace-move.md).
 
-**These rules apply to all four:**
+**These rules apply to all four.** Rules 1 to 3 bind from 1.0.0 (see *Before
+1.0.0*). Rules 4 and 5 bind now.
 
 1. **Fields are only ever added.** No field is renamed or removed, and no field
    changes type or meaning. Callers must ignore fields they don't know.
@@ -83,11 +89,22 @@ We will print these shapes, as 2-space JSON, to stdout:
 5. **Refusals still go to stderr in their usual shape**, and stdout stays empty.
    A caller that gets no JSON reads the exit code and stderr.
 
+### Before 1.0.0
+
+Until 1.0.0 we avoid breaking these shapes, but may rename, remove or retype a
+field when using it shows the shape was wrong. Each such change is listed in the
+release notes. From 1.0.0, breaking rules 1 to 3 takes a new major version.
+
 ## Why
 
 **Additive-only is the cheapest promise that still lets the output grow.** A
 caller written today keeps working after any change this record allows, which
 is the whole point of a machine-readable format.
+
+**The promise starts at 1.0.0** because the shapes haven't met their first real
+caller yet. The `workspace-config` skill ships from this project and changes in
+step with the tool, and building it is how wrong fields get found. Freezing them
+first would mean guessing.
 
 **The exit code stays the verdict** so that `workspace validate --json || ...`
 behaves the same as without `--json`, and nothing needs parsing to know whether
@@ -126,14 +143,6 @@ structured fields later is an addition this record allows.
   with a `version` field.
 - A caller needs to branch on a specific `validate` finding. Add structured
   fields beside the sentences.
-
-## Before promoting
-
-Two things the code does today don't match this record, and fixing them after
-promotion would change a value:
-- `machine` is `""`, not `null`, when `.env` has an empty `WORKSPACE_MACHINE=`.
-- `status` reports repos this machine leaves out through `code_orgs` as
-  `missing`. They should be left out, or get their own value.
 
 ## References
 
