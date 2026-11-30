@@ -13,7 +13,7 @@ Each project is its own git repo. There is no monorepo or sync daemon. Machines 
 | `code/<org>/<project>/` | Git clone per project | Each project is an independent repo |
 | `notebooks/<project>/` | Git clone per project | Some may be local-only (no remote) |
 | `studio/<medium>/<project>/` | Git + LFS, or manual backup | Large binary assets need special handling |
-| `external-code/<repo>/` | Git clone per repo | Other people's code; `read`, `contrib`, or `use` mode sets the remotes ([ADR-0005](decisions/ADR-0005-external-code.md), draft) |
+| `external-code/<repo>/` | Git clone per repo | Other people's code; `read`, `contrib`, or `use` mode sets the remotes ([ADR-0005](decisions/ADR-0005-external-code.md), provisional) |
 | `knowledge/<item>/` | Git, cloud sync, or git clone | PKM vault syncs via cloud or git; reference items cloned via git |
 | `dotfiles` | Symlink to dotfiles manager | Path configured in config.json, defaults to chezmoi |
 

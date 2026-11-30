@@ -2,7 +2,7 @@
 type: decision
 title: Keep other people's code in external-code/, apart from yours
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: external repos regularly need an org identity or org conventions, or flat names start colliding often
 ---
 

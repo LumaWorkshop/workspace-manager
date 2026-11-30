@@ -2,7 +2,7 @@
 type: decision
 title: Organize studio/ by role, with shared assets at paths that never change
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: a kind of material doesn't fit the fixed list, or productions start needing to edit shared assets
 ---
 

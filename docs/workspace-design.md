@@ -63,7 +63,7 @@ Code other people own is not an org and doesn't live in `code/` at all — see t
 
 ### Separate your code from other people's
 
-*Proposed in [ADR-0005](decisions/ADR-0005-external-code.md) (draft).*
+*Decided in [ADR-0005](decisions/ADR-0005-external-code.md) (provisional).*
 
 `code/` holds code you own, one folder per identity you work under. Code other people own goes in `external-code/`, flat, named after the repo:
 
@@ -91,7 +91,7 @@ Changing modes changes remotes, not location. A repo you both use and contribute
 
 ### Separate building from consuming
 
-*Proposed in [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (draft).*
+*Decided in [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (provisional).*
 
 You build in `code/`. You consume by installing — `uv tool install`, `brew`, `npx`/`uvx` for MCP servers, plugin marketplaces for AI tools. The package manager keeps the consumed copy stable, versioned, and separate from the source, which is what a cloned tools directory used to promise and did less well.
 

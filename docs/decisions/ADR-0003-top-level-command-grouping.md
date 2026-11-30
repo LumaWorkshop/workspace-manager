@@ -2,7 +2,7 @@
 type: decision
 title: Group top-level commands by how often they are run
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: a new command is added, or usage shows the frequency order is wrong
 ---
 

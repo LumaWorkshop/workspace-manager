@@ -2,7 +2,7 @@
 type: decision
 title: Keep decisions in docs/decisions/
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: this project adopts luma-foreman or another tool that reads .luma/records/decisions/
 ---
 

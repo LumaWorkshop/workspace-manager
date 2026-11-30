@@ -28,15 +28,15 @@ number it was decided under.
 
 | Record | Stage |
 | --- | --- |
-| [ADR-0001 Exit codes are 0 fine, 1 failed, 2 could not run](ADR-0001-exit-codes.md) | draft |
-| [ADR-0002 Messages go to stderr, data to stdout](ADR-0002-messages-on-stderr.md) | draft |
-| [ADR-0003 Group top-level commands by how often they are run](ADR-0003-top-level-command-grouping.md) | draft |
-| [ADR-0004 Keep decisions in docs/decisions/](ADR-0004-decisions-in-docs.md) | draft |
-| [ADR-0005 Keep other people's code in external-code/, apart from yours](ADR-0005-external-code.md) | draft |
-| [ADR-0006 Retire toolkits/ and consume tools through installers](ADR-0006-retire-toolkits.md) | draft |
-| [ADR-0007 Organize studio/ by role, with shared assets at paths that never change](ADR-0007-studio-assets.md) | draft |
-| [ADR-0008 Each asset collection's storage is configured per machine behind its fixed path](ADR-0008-asset-storage.md) | draft |
-| [ADR-0009 Help with config through a workspace-config skill that drives the CLI](ADR-0009-workspace-config-skill.md) | draft |
+| [ADR-0001 Exit codes are 0 fine, 1 failed, 2 could not run](ADR-0001-exit-codes.md) | provisional |
+| [ADR-0002 Messages go to stderr, data to stdout](ADR-0002-messages-on-stderr.md) | provisional |
+| [ADR-0003 Group top-level commands by how often they are run](ADR-0003-top-level-command-grouping.md) | provisional |
+| [ADR-0004 Keep decisions in docs/decisions/](ADR-0004-decisions-in-docs.md) | provisional |
+| [ADR-0005 Keep other people's code in external-code/, apart from yours](ADR-0005-external-code.md) | provisional |
+| [ADR-0006 Retire toolkits/ and consume tools through installers](ADR-0006-retire-toolkits.md) | provisional |
+| [ADR-0007 Organize studio/ by role, with shared assets at paths that never change](ADR-0007-studio-assets.md) | provisional |
+| [ADR-0008 Each asset collection's storage is configured per machine behind its fixed path](ADR-0008-asset-storage.md) | provisional |
+| [ADR-0009 Help with config through a workspace-config skill that drives the CLI](ADR-0009-workspace-config-skill.md) | provisional |
 | [ADR-0010 --json output only ever gains fields](ADR-0010-json-output.md) | draft |
 | [ADR-0011 Make scratch/ a default top-level folder for throwaway work](ADR-0011-scratch.md) | draft |
 | [ADR-0012 Move folders only through workspace move, which detects, refuses and logs](ADR-0012-workspace-move.md) | draft |
