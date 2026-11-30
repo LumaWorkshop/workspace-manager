@@ -2,7 +2,7 @@
 type: decision
 title: Help with config through a workspace-config skill that drives the CLI
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: people who don't use Claude Code ask for guided setup, or the skill needs a change the CLI can't express
 ---
 

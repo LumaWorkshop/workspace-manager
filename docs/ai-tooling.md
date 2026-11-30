@@ -111,7 +111,7 @@ Studio projects are organized by medium (which maps to toolchain, not AI context
 
 ## External code
 
-*Proposed in [ADR-0005](decisions/ADR-0005-external-code.md) (draft).*
+*Decided in [ADR-0005](decisions/ADR-0005-external-code.md) (provisional).*
 
 Other people's repos live in `external-code/`, outside `code/`, so the tree walk never carries your own conventions into them:
 
@@ -142,7 +142,7 @@ Upstream repos sometimes ship their own `.claude/settings.json`, `.mcp.json`, or
 
 ## Getting tools
 
-*Proposed in [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (draft).*
+*Decided in [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (provisional).*
 
 Consume tools by installing them, not by cloning them. The package manager keeps a stable, versioned copy apart from any source you're working on.
 

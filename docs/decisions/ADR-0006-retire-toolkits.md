@@ -2,7 +2,7 @@
 type: decision
 title: Retire toolkits/ and consume tools through installers
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: you keep wanting a stable, separately updated copy of your own path-referenced files
 ---
 

@@ -2,7 +2,7 @@
 type: decision
 title: Each asset collection's storage is configured per machine behind its fixed path
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: an editor turns out to store a symlink's target instead of the path it was given
 ---
 

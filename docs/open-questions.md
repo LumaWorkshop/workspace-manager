@@ -18,7 +18,7 @@ Arguments against:
 
 ## ~~Should third-party be one bucket?~~ — proposed answer in ADR-0005
 
-> **Proposed:** [ADR-0005](decisions/ADR-0005-external-code.md) (draft) moves other people's code out of `code/` into a flat top-level `external-code/`, with `read`, `contrib`, and `use` modes in config instead of separate folders. Forks pushed under a work identity stay in `external-code/` with a per-repo identity; ADR-0005's *Revisit When* says what would move them under `code/<org>/` instead.
+> **Decided:** [ADR-0005](decisions/ADR-0005-external-code.md) (provisional) moves other people's code out of `code/` into a flat top-level `external-code/`, with `read`, `contrib`, and `use` modes in config instead of separate folders. Forks pushed under a work identity stay in `external-code/` with a per-repo identity; ADR-0005's *Revisit When* says what would move them under `code/<org>/` instead.
 
 The original question: contributions to a specific org's ecosystem could live under that org instead of in a generic `third-party/` directory, where the AI context (conventions, MCP servers) is already configured. The counter-argument, which ADR-0005 adopts: upstream projects have their own conventions, and Claude Code's CLAUDE.md tree walk means a repo under `org-1/` would automatically inherit Org-1 conventions — wrong for upstream work.
 
@@ -66,7 +66,7 @@ The script would `git checkout` the specified ref after cloning, and `workspace 
 
 ## Multiple `bin_link` entries in config
 
-> **Update:** the `workspace` command is now installed with `uv tool install`, which puts it on PATH, so the single `bin_link` field was removed. [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (draft) proposes installing every tool that has an installer, so the question below only applies to standalone scripts that don't.
+> **Update:** the `workspace` command is now installed with `uv tool install`, which puts it on PATH, so the single `bin_link` field was removed. [ADR-0006](decisions/ADR-0006-retire-toolkits.md) (provisional) decides on installing every tool that has an installer, so the question below only applies to standalone scripts that don't.
 
 Previously `bin_link` was a single path that symlinked the `workspace` binary. As more standalone scripts appear (e.g., a `placeholder` script before it is packaged), each one needs a symlink into `~/.local/bin/`. Doing this manually per machine is fine for one or two tools but doesn't scale.
 

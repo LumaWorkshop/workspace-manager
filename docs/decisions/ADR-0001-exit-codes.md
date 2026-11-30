@@ -2,7 +2,7 @@
 type: decision
 title: Exit codes are 0 fine, 1 failed, 2 could not run
 decided: 2026-11-29
-stage: draft
+stage: provisional
 reopen_trigger: a caller needs to tell two outcomes apart that currently share a code
 ---
 
@@ -75,11 +75,11 @@ was down".
   "validate found drift" versus "a pull failed". Add a new code to this table
   rather than redefining an existing one.
 
-## Before promoting
+## Known gaps
 
-`config edit` doesn't follow this record yet. It exits `0` when the editor
-fails, and an `$EDITOR` that doesn't exist crashes with a traceback instead of
-being refused.
+`config edit` doesn't follow this record yet, and should be fixed. It exits `0`
+when the editor fails, and an `$EDITOR` that doesn't exist crashes with a
+traceback instead of being refused.
 
 ## References
 
