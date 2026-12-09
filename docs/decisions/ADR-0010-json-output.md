@@ -69,6 +69,8 @@ We will print these shapes, as 2-space JSON, to stdout:
 ```
 
 - `url` is the repo's `origin` URL, or `null` when it has none.
+- `config_path` appears only on a clone that config has at another path, and
+  names that path ([ADR-0014](ADR-0014-drift-checks.md)).
 
 **`workspace move --json`** prints the record it logs, defined in
 [ADR-0012](ADR-0012-workspace-move.md).

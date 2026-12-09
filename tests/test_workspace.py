@@ -26,6 +26,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1679,6 +1680,77 @@ class TestMachineOrgs(ConfigFileTestCase):
                 code, out, err = self.run_cli(["status"])
                 self.assertEqual((code, out), (ws.EXIT_CANNOT_RUN, ""))
                 self.assertIn(f"machines.m.{key} has org-9", err)
+
+
+class TestDrift(ConfigFileTestCase):
+    """Repos moved by hand, and clones whose origin changed (ADR-0014)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write({"machine": "m", "workspace_root": str(self.root),
+                    "code": {"repos": [{"url": "git@x:org-1/app.git", "path": "code/org-1/app"}]}})
+
+    def assert_commands_parse(self, err):
+        parser, _ = ws.build_parser()
+        for line in err.splitlines():
+            if line.startswith("  workspace "):
+                with redirect_stderr(io.StringIO()):
+                    parser.parse_args(shlex.split(line)[1:])
+
+    def test_validate_says_where_a_moved_repo_is(self):
+        self.clone_on_disk("code/org-2/app")
+        remotes = {str(self.root / "code/org-2/app"): "git@x:org-1/app.git"}
+        code, out, _ = self.run_cli(["validate", "--json"], remotes)
+        errors = json.loads(out)["errors"]
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertIn("Missing repo: code/org-1/app (a clone of its URL is at code/org-2/app)", errors)
+        self.assertNotIn("Missing repo: code/org-1/app", errors)
+
+    def test_validate_prints_both_fixes_for_a_moved_repo(self):
+        self.clone_on_disk("code/org-2/app")
+        remotes = {str(self.root / "code/org-2/app"): "git@x:org-1/app.git"}
+        _, out, err = self.run_cli(["validate"], remotes)
+        self.assertEqual(out, "")
+        self.assertIn("  workspace move code/org-2/app code/org-1/app\n", err)
+        self.assertIn("  workspace config remove code/org-1/app\n", err)
+        self.assertIn("  workspace config add git@x:org-1/app.git --path code/org-2/app\n", err)
+        self.assert_commands_parse(err)
+
+    def test_scan_lists_a_moved_repo_with_its_config_path(self):
+        self.clone_on_disk("code/org-2/app")
+        remotes = {str(self.root / "code/org-2/app"): "git@x:org-1/app.git"}
+        _, out, _ = self.run_cli(["scan", "--json"], remotes)
+        self.assertEqual(json.loads(out)["repos"], [{"path": "code/org-2/app", "section": "code",
+                                                     "url": "git@x:org-1/app.git", "config_path": "code/org-1/app"}])
+        _, out, err = self.run_cli(["scan"], remotes)
+        self.assertTrue(out.startswith("Moved, so config has it at another path\n"), out)
+        self.assertIn("  workspace move code/org-2/app code/org-1/app\n", err)
+
+    def test_validate_reports_a_changed_remote(self):
+        self.clone_on_disk("code/org-1/app")
+        remotes = {str(self.root / "code/org-1/app"): "git@x:org-2/app.git"}
+        code, out, _ = self.run_cli(["validate", "--json"], remotes)
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertIn("Remote changed: code/org-1/app has origin git@x:org-2/app.git, config has git@x:org-1/app.git",
+                      json.loads(out)["errors"])
+        _, _, err = self.run_cli(["validate"], remotes)
+        self.assertIn("  workspace config add git@x:org-2/app.git --path code/org-1/app\n", err)
+        self.assertIn(f"remote set-url origin git@x:org-1/app.git", err)
+        self.assert_commands_parse(err)
+
+    def test_trailing_git_or_slash_is_the_same_remote(self):
+        self.clone_on_disk("code/org-1/app")
+        for origin in ("git@x:org-1/app", "git@x:org-1/app.git/"):
+            with self.subTest(origin):
+                _, out, _ = self.run_cli(["validate", "--json"], {str(self.root / "code/org-1/app"): origin})
+                self.assertFalse(any(e.startswith("Remote changed") for e in json.loads(out)["errors"]))
+
+    def test_fix_keeps_an_external_repos_mode_and_upstream(self):
+        repo = {"url": "u", "path": "external-code/lib", "mode": "contrib", "upstream": "t"}
+        self.assertEqual(ws.add_command(repo, url="v"),
+                         "workspace config add v --path external-code/lib --mode contrib --upstream t")
+        self.assertEqual(ws.add_command({"url": "u", "path": "external-code/lib", "mode": "read"}, url="v"),
+                         "workspace config add v --path external-code/lib")
 
 
 class FakeGit:
