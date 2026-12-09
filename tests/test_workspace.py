@@ -1169,6 +1169,28 @@ class TestMessages(SafeTestCase):
                 self.assertEqual(out, "", f"{label}: refusal leaked to stdout")
                 self.assert_shape(err, label)
 
+    def test_config_edit_refusals(self):
+        valid = {"workspace_root": "/tmp/nonexistent-workspace-for-tests"}
+        cases = [
+            ("editor not installed", FileNotFoundError(), ws.EXIT_CANNOT_RUN),
+            ("editor failed", MagicMock(returncode=1), ws.EXIT_FAILED),
+        ]
+        for label, result, expected in cases:
+            with self.subTest(label):
+                run = MagicMock(side_effect=result) if isinstance(result, Exception) else MagicMock(return_value=result)
+                with patch.object(ws.subprocess, "run", run), patch.dict(os.environ, {"EDITOR": "no-such-editor"}):
+                    code, out, err = self.run_cli(["config", "edit"], valid)
+                self.assertEqual(code, expected, f"{label}: exit code")
+                self.assertEqual(out, "", f"{label}: refusal leaked to stdout")
+                self.assert_shape(err, label)
+                self.assertIn("no-such-editor", err)
+
+    def test_config_edit_succeeds_when_the_editor_does(self):
+        run = MagicMock(return_value=MagicMock(returncode=0))
+        with patch.object(ws.subprocess, "run", run):
+            code, out, err = self.run_cli(["config", "edit"], {"workspace_root": "/tmp/x"})
+        self.assertEqual((code, out, err), (0, "", ""))
+
     def test_config_init_report_shape(self):
         for label, config in (("fresh", None), ("re-run", {"machine": "m"})):
             with self.subTest(label):
@@ -1568,12 +1590,37 @@ class TestJsonOutput(ConfigFileTestCase):
         data = json.loads(out)
         self.assertEqual(set(data), {"machine", "workspace_root", "config_dir", "config_repo", "directories", "repos"})
         self.assertEqual(data["machine"], "m")
-        self.assertIs(data["config_repo"], False)
+        self.assertIsNone(data["config_repo"])
         self.assertEqual(data["repos"], [
             {"section": "code", "path": "code/personal/app", "status": "missing"},
             {"section": "external-code", "path": "external-code/lib", "status": "ok", "mode": "use"},
         ])
         self.assertIn({"name": "external-code", "status": "ok"}, data["directories"])
+
+    def test_status_json_config_repo_is_its_resolved_path(self):
+        (self.config_dir / ".git").mkdir()
+        link = self.root / "linked-config"
+        link.symlink_to(self.config_dir)
+        with patch.object(ws, "CONFIG_DIR", link):
+            code, out, _ = self.run_cli(["status", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["config_repo"], str(self.config_dir.resolve()))
+
+    def test_status_json_machine_is_null_when_empty(self):
+        env = self.root / ".env"
+        env.write_text("WORKSPACE_MACHINE=\n")
+        self.write({"machine": "", "workspace_root": str(self.root)})
+        with patch.object(ws, "ENV_FILE", env):
+            _, out, _ = self.run_cli(["status", "--json"])
+        self.assertIsNone(json.loads(out)["machine"])
+
+    def test_status_json_leaves_out_code_orgs_this_machine_skips(self):
+        self.write({"machine": "m", "workspace_root": str(self.root),
+                    "code": {"repos": [{"url": "u", "path": "code/personal/app"},
+                                       {"url": "v", "path": "code/org-1/tool"}]},
+                    "machines": {"m": {"code_orgs": ["org-1"]}}})
+        _, out, _ = self.run_cli(["status", "--json"])
+        self.assertEqual([r["path"] for r in json.loads(out)["repos"]], ["code/org-1/tool"])
 
     def test_validate_json_keeps_the_exit_code(self):
         code, out, err = self.run_cli(["validate", "--json"])

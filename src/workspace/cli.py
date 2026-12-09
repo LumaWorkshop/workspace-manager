@@ -353,11 +353,11 @@ def get_machine_name(config):
                 continue
             key, _, value = line.partition("=")
             if key.strip() == "WORKSPACE_MACHINE":
-                return value.strip()
+                return value.strip() or None
     machine = os.environ.get("WORKSPACE_MACHINE")
     if machine:
         return machine
-    return config.get("machine")
+    return config.get("machine") or None
 
 
 def get_machine_config(config):
@@ -567,7 +567,23 @@ def cmd_config(args):
     elif args.config_action == "edit":
         require_config()
         editor = os.environ.get("EDITOR", "vim")
-        subprocess.run([editor, str(CONFIG_FILE)])
+        try:
+            result = subprocess.run([editor, str(CONFIG_FILE)])
+        except FileNotFoundError:
+            refuse(
+                f"Can't find the editor {editor}",
+                ["$EDITOR names a program that isn't installed or isn't on PATH"],
+                "Set $EDITOR to an editor you have, or find the file with",
+                "workspace config path",
+                code=EXIT_CANNOT_RUN,
+            )
+        if result.returncode != 0:
+            refuse(
+                f"{editor} exited with code {result.returncode}",
+                [f"{CONFIG_FILE} may not have been saved"],
+                "Check it with",
+                "workspace validate",
+            )
     elif args.config_action == "path":
         print(CONFIG_DIR)
     elif args.config_action == "clone":
@@ -1286,6 +1302,7 @@ def cmd_status(args):
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
     skip_dirs = set(machine_config.get("skip", []))
+    code_orgs_filter = machine_config.get("code_orgs")
 
     directories = []
     for d in TOP_LEVEL_DIRS:
@@ -1301,6 +1318,10 @@ def cmd_status(args):
     for section, repo in configured_repos(config):
         if section in skip_dirs:
             continue
+        if section == "code" and code_orgs_filter:
+            parts = repo["path"].split("/")
+            if len(parts) >= 2 and parts[1] not in code_orgs_filter:
+                continue
         entry = {
             "section": section,
             "path": repo["path"],
@@ -1311,13 +1332,13 @@ def cmd_status(args):
         repos.append(entry)
 
     machine = get_machine_name(config)
-    is_git = (CONFIG_DIR / ".git").exists()
+    config_repo = str(CONFIG_DIR.resolve()) if (CONFIG_DIR / ".git").exists() else None
     if args.json:
         print(json.dumps({
             "machine": machine,
             "workspace_root": str(workspace_root),
             "config_dir": str(CONFIG_DIR),
-            "config_repo": is_git,
+            "config_repo": config_repo,
             "directories": directories,
             "repos": repos,
         }, indent=2))
@@ -1326,7 +1347,7 @@ def cmd_status(args):
     print(f"Machine: {machine or 'not set'}")
     print(f"Workspace: {workspace_root}")
     print(f"Config: {CONFIG_DIR}")
-    print(f"Config repo: {'yes' if is_git else 'no (local only)'}")
+    print(f"Config repo: {config_repo or 'no (local only)'}")
     print()
     for d in directories:
         print(f"  {d['name']:20s} {d['status'].replace('missing', 'MISSING')}")
