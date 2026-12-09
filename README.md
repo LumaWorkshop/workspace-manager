@@ -4,6 +4,10 @@
 
 # Workspace Manager
 
+<p align="center">
+  <img src="assets/brand/workspace-manager-intro.png" alt="Workspace Manager: same workspace layout on every machine, untrusted and trusted code kept separate, safe reorganizing, catches drift and orphans, each machine gets only what it needs, built for AI agents">
+</p>
+
 An opinionated system for organizing workspaces and projects across machines.
 
 ## Quick Start
