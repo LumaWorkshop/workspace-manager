@@ -1554,8 +1554,8 @@ EXAMPLES
 NOTES
   Config lives in ~/.config/workspace-manager, or under $XDG_CONFIG_HOME if set.
   config.json is shared by every machine. config.local.json belongs to this
-  machine, holds its name ({"machine": "macbook-personal"}), and is kept out
-  of a config repo. $WORKSPACE_MACHINE overrides the name.
+  machine, holds its name as "machine", and is kept out of a config repo.
+  $WORKSPACE_MACHINE overrides the name.
   clone and download refuse if a config is already there; init leaves it alone.
   clone and download need a network.
   Without --path, add uses the path of a matching clone already in the

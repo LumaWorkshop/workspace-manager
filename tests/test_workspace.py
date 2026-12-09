@@ -100,6 +100,8 @@ def setUpModule():
         patch.object(ws, "LOCAL_CONFIG_FILE", guard_config / "config.local.json"),
         patch.object(ws, "MOVE_LOG", Path(_guard_config_dir.name) / "state" / "moves.jsonl"),
         patch.object(os, "rename", side_effect=safe_os_rename),
+        # make_config's machine; never the real one from the caller's environment
+        patch.dict(os.environ, {"WORKSPACE_MACHINE": "test-machine"}),
     ])
     for p in _global_patches:
         p.start()
@@ -883,7 +885,7 @@ class TestErrorHandling(SafeTestCase):
                 ws.load_config()
 
             self.assertEqual(ctx.exception.code, ws.EXIT_CANNOT_RUN)
-            self.assertIn("without a url or path", f.getvalue())
+            self.assertIn("has no url or path", f.getvalue())
 
     def test_workspace_root_must_be_absolute(self):
         config = {"workspace_root": "relative/path"}
@@ -1565,8 +1567,8 @@ class TestJsonOutput(ConfigFileTestCase):
         self.assertEqual(data["machine"], "m")
         self.assertIsNone(data["config_repo"])
         self.assertEqual(data["repos"], [
-            {"section": "code", "path": "code/personal/app", "status": "missing"},
-            {"section": "external-code", "path": "external-code/lib", "status": "ok", "mode": "use"},
+            {"section": "code", "path": "code/personal/app", "url": "u", "status": "missing"},
+            {"section": "external-code", "path": "external-code/lib", "url": "v", "status": "ok", "mode": "use"},
         ])
         self.assertIn({"name": "external-code", "status": "ok"}, data["directories"])
 
@@ -1869,9 +1871,9 @@ class TestMove(ConfigFileTestCase):
         self.assertTrue(err.startswith("Moved\n"), err)
         self.assertIn("workspace move notebooks/b notebooks/a", err)
         [entry] = self.log()
-        self.assertEqual((entry["from"], entry["to"], entry["forced"], entry["dry_run"]),
+        self.assertEqual((entry["path_from"], entry["path_to"], entry["forced"], entry["dry_run"]),
                          ("notebooks/a", "notebooks/b", False, False))
-        self.assertEqual(entry["from_abs"], str(self.root / "notebooks/a"))
+        self.assertEqual(entry["path_from_abs"], str(self.root / "notebooks/a"))
 
     def test_creates_the_destination_parent(self):
         self.make("scratch/a")
