@@ -72,21 +72,55 @@ Two CLI changes the skill needs before it can clean anything up.
   mode, changing only what differs. Without this, adopting or moving a repo into
   `external-code/` leaves it pushable.
 
-## Phase 2: the plugin and skill v1 (setup)
+## Phase 2: the plugin and the workspace-move skill — done
 
-**Plugin files in this repo.** Confirm the exact layout against the current
-Claude Code plugin documentation when starting. Expected shape:
+Built first, ahead of setup, because moves were needed first, and running them
+by hand showed what the skill must check every time.
+
+**Plugin files**, checked with `claude plugin validate`:
 
 ```
 .claude-plugin/
-└── marketplace.json            # this repo as a marketplace, listing the workspace plugin
+└── marketplace.json            # name: workspace-manager, lists the workspace plugin
 plugins/workspace/
 ├── .claude-plugin/plugin.json  # name: workspace
-└── skills/workspace-config/
+└── skills/workspace-move/
     └── SKILL.md
 ```
 
-**`SKILL.md` v1 covers two flows:**
+Install with `/plugin marketplace add LumaWorkshop/workspace-manager`, then
+`/plugin install workspace@workspace-manager`.
+
+**`workspace-move`** moves with `workspace move` (dry run, findings, `--force`
+only for findings the person accepts), then, for every move:
+- **Repairs each finding,** asking first and checking the result: venvs,
+  `.envrc`, worktrees, symlinks pointing in, and files containing the old path.
+- **Copies the agent's own path-keyed state,** never moving it. For Claude
+  Code, the project folder under `~/.claude/projects/`, found by looking rather
+  than assumed.
+- **Keeps config in step,** offering `config add` for a repo config didn't
+  have, and pointing out one with no remote.
+- **Host changes, such as a rename on GitHub,** only with permission for each
+  action, then the new URL in `origin` and in config.
+- **Finishes** by asking before committing and pushing the config repo.
+
+**Learned by doing it by hand first:**
+- `uv sync --reinstall` rewrites a moved venv's program scripts but not its
+  `activate` scripts. They need the old path replaced, and a check that no file
+  under `.venv` still holds it.
+- A venv not managed by uv has to be recreated, which deletes it, so the person
+  runs that.
+- Claude Code's project folder name replaces `/` and `.` with `-`. A repo may
+  have sessions but no `memory/` folder. Folder trust is kept per path in
+  `~/.claude.json`, so it may be asked again; the skill doesn't touch it.
+
+**Tests:** `TestPlugin` checks the manifests agree, each skill has a name and
+description, and every `workspace` command a skill offers parses. The skill's
+behavior isn't tested automatically yet.
+
+## Phase 3: the workspace-config skill (setup)
+
+**`skills/workspace-config/SKILL.md` covers two flows:**
 
 1. **First-time setup**
    - Check `workspace --version`. If missing, print the `uv tool install`
@@ -135,43 +169,18 @@ no outward command ran.
 **Docs:** a README section on installing the plugin, and a line in
 `docs/ai-tooling.md`.
 
-## Phase 3: skill v2 (maintenance)
+## Phase 4: maintenance in the workspace-config skill
 
 - **Drift report:** `scan` for repos not in config, plus `validate` for entries
   missing on disk, moved by hand, or whose remote changed
   ([ADR-0014](../decisions/ADR-0014-drift-checks.md)). Show the fixes the
   commands print, and ask which side is right before applying one.
 - **Add, remove and edit machines,** through `workspace` commands.
-- **Cleanup and layout migrations,** through `workspace move` only (ADR-0012):
-  - **Plan:** propose the moves the layout ADRs call for, as a table grouped by
-    kind (for example `code/third-party/*` into `external-code/`), and nothing
-    more. Moving costs something, so don't reorganize for its own sake.
-  - **Check:** run `workspace move --dry-run --json` for each, and show every
-    finding before asking.
-  - **Apply:** move only the groups the person approves, adding `--force` only
-    for moves whose findings they approved, then run `workspace validate`.
-  - **After each move, handle the agent's own path-keyed state** using the old
-    and new absolute paths from the move record, following that tool's current
-    documentation. For Claude Code, say where the old sessions and memory are;
-    offer to *copy* memory only once the new location has been checked, not
-    guessed; and never run `claude purge`. The CLI does none of this.
-  - **Finish:** print the config repo commit.
-  - **Things it can't place stay where they are.** There's no review folder
-    (ADR-0011).
-- **Move a repo to another org.** One flow, every step after the first only
-  when it applies:
-  1. **Move the folder:** `workspace move --dry-run`, then the move, as in
-     cleanup.
-  2. **Transfer it on its host,** only if it should change owner there too.
-     Many moves only tidy the local folders. This is a host change, so it needs
-     the person's permission (ADR-0009).
-  3. **Record the new URL** in `origin` and in config, only after a transfer.
-  4. **Check the git identity,** only if the new org uses a different email.
-  5. **Mirrors:** most people don't have any, so don't ask by default. Only
-     when the person has mentioned mirrors, or the repo's git config shows a
-     second push target, remind them to update the mirror wherever they manage
-     it. Never set one up.
-  6. **The agent's own path-keyed state,** as in cleanup.
+- **Cleanup and layout migrations:** propose the moves the layout ADRs call
+  for, as a table grouped by kind, and nothing more. Moving costs something, so
+  don't reorganize for its own sake. Each approved move goes through the
+  `workspace-move` skill. Things it can't place stay where they are; there's no
+  review folder (ADR-0011).
 - **Offer to run outward commands,** with a confirmation, alongside printing
   them, once v1 has been in use long enough (ADR-0009, *Revisit When*).
 
