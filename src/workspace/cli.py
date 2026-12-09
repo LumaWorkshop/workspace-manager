@@ -24,7 +24,7 @@ def default_config_dir():
 
 CONFIG_DIR = default_config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
-ENV_FILE = CONFIG_DIR / ".env"
+LOCAL_CONFIG_FILE = CONFIG_DIR / "config.local.json"
 CONFIG_EXAMPLE = resources.files("workspace") / "config.example.json"
 
 
@@ -451,16 +451,25 @@ def get_workspace_root(config):
 
 
 def get_machine_name(config):
-    """This machine's name: .env in the config directory, then $WORKSPACE_MACHINE. Never config.json, which every machine shares."""
-    if ENV_FILE.exists():
-        for line in ENV_FILE.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            key, _, value = line.partition("=")
-            if key.strip() == "WORKSPACE_MACHINE":
-                return value.strip() or None
-    return os.environ.get("WORKSPACE_MACHINE") or None
+    """This machine's name: $WORKSPACE_MACHINE, then "machine" in config.local.json.
+
+    Never config.json, which every machine shares.
+    """
+    if os.environ.get("WORKSPACE_MACHINE"):
+        return os.environ["WORKSPACE_MACHINE"]
+    if not LOCAL_CONFIG_FILE.exists():
+        return None
+    try:
+        local = json.loads(LOCAL_CONFIG_FILE.read_text())
+    except json.JSONDecodeError as e:
+        refuse(
+            f"{LOCAL_CONFIG_FILE.name} isn't valid JSON",
+            [f"{LOCAL_CONFIG_FILE}: {e}"],
+            "Fix it, or see where it is with",
+            "workspace config path",
+            code=EXIT_CANNOT_RUN,
+        )
+    return local.get("machine") or None
 
 
 def get_machine_config(config):
@@ -1296,7 +1305,7 @@ def cmd_validate(args):
 
     # Check required config fields
     if not get_machine_name(config):
-        errors.append(f"Machine name not set (set WORKSPACE_MACHINE in {ENV_FILE}, or in the environment)")
+        errors.append(f"Machine name not set (set \"machine\" in {LOCAL_CONFIG_FILE}, or $WORKSPACE_MACHINE)")
     if not config.get("workspace_root"):
         warnings.append("Config missing 'workspace_root' — using default ~/Workspace")
 
@@ -1544,9 +1553,9 @@ EXAMPLES
 
 NOTES
   Config lives in ~/.config/workspace-manager, or under $XDG_CONFIG_HOME if set.
-  The machine name comes from WORKSPACE_MACHINE in .env in that directory,
-  then $WORKSPACE_MACHINE. It's never in config.json, which every machine
-  shares.
+  config.json is shared by every machine. config.local.json belongs to this
+  machine, holds its name ({"machine": "macbook-personal"}), and is kept out
+  of a config repo. $WORKSPACE_MACHINE overrides the name.
   clone and download refuse if a config is already there; init leaves it alone.
   clone and download need a network.
   Without --path, add uses the path of a matching clone already in the
