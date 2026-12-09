@@ -24,6 +24,32 @@ bundle, only a `provisional` or `stable` record can overrule clig.dev.
 `superseded_by` pointing at the new one. Never reverse a position under the
 number it was decided under.
 
+## One record per decision
+
+**Combine decisions in one record only when they stand or fall together:**
+- **They'd be reversed together.** If one changed, the other would have to
+  change with it, so they share one `reopen_trigger`.
+- **One depends on the other** and makes no sense without it.
+- **They answer the same problem** and weigh the same alternatives.
+
+**Split them when any of these is true:**
+- **You could approve one and reject the other.** This is the main test.
+- **They solve different problems,** or would be revisited for different
+  reasons.
+- **They only came up together,** in the same review, PR or conversation. Being
+  near each other is not a reason to combine.
+
+**Signs of a bundle:** a title joining unrelated things with "and", a Problem
+section listing separate problems, or a `reopen_trigger` that has to cover
+unrelated cases.
+
+**Not everything needs a record:**
+- **A fix to a bad default or a bug** goes in the commit message, and in the
+  docs if behavior changes.
+- **A change an existing record already allows,** such as adding a `--json`
+  field under [ADR-0010](ADR-0010-json-output.md), needs no new record.
+- **A change to a draft** is made in that draft.
+
 ## Records
 
 | Record | Stage |
