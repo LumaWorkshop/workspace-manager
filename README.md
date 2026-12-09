@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/brand/workspace-manager-logo-square.png" alt="Workspace Manager logo" width="240">
-</p>
-
 # Workspace Manager
 
 <p align="center">
