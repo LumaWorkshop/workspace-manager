@@ -138,7 +138,9 @@ no outward command ran.
 ## Phase 3: skill v2 (maintenance)
 
 - **Drift report:** `scan` for repos not in config, plus `validate` for entries
-  missing on disk.
+  missing on disk, moved by hand, or whose remote changed
+  ([ADR-0014](../decisions/ADR-0014-drift-checks.md)). Show the fixes the
+  commands print, and ask which side is right before applying one.
 - **Add, remove and edit machines,** through `workspace` commands.
 - **Cleanup and layout migrations,** through `workspace move` only (ADR-0012):
   - **Plan:** propose the moves the layout ADRs call for, as a table grouped by
@@ -156,6 +158,20 @@ no outward command ran.
   - **Finish:** print the config repo commit.
   - **Things it can't place stay where they are.** There's no review folder
     (ADR-0011).
+- **Move a repo to another org.** One flow, every step after the first only
+  when it applies:
+  1. **Move the folder:** `workspace move --dry-run`, then the move, as in
+     cleanup.
+  2. **Transfer it on its host,** only if it should change owner there too.
+     Many moves only tidy the local folders. This is a host change, so it needs
+     the person's permission (ADR-0009).
+  3. **Record the new URL** in `origin` and in config, only after a transfer.
+  4. **Check the git identity,** only if the new org uses a different email.
+  5. **Mirrors:** most people don't have any, so don't ask by default. Only
+     when the person has mentioned mirrors, or the repo's git config shows a
+     second push target, remind them to update the mirror wherever they manage
+     it. Never set one up.
+  6. **The agent's own path-keyed state,** as in cleanup.
 - **Offer to run outward commands,** with a confirmation, alongside printing
   them, once v1 has been in use long enough (ADR-0009, *Revisit When*).
 

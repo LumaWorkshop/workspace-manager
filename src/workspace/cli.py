@@ -277,6 +277,71 @@ def find_unconfigured_repos(config, workspace_root, skip_dirs):
     return found
 
 
+def same_url(a, b):
+    """Whether two remote URLs name the same repo, ignoring a trailing slash or .git."""
+    def norm(url):
+        url = url.rstrip("/")
+        return url[:-4] if url.endswith(".git") else url
+    return norm(a) == norm(b)
+
+
+def find_drift(config, workspace_root, machine_config, skip_dirs):
+    """Where the workspace has drifted from config (ADR-0014).
+
+    Returns (moved, remote_changed): configured repos missing at their path but
+    cloned elsewhere, as (config path, path on disk, url); and clones whose
+    origin differs from config, as (path, config url, origin url).
+    """
+    wanted = [(s, r) for s, r in configured_repos(config)
+              if machine_gets_repo(machine_config, skip_dirs, s, r["path"])]
+    moved, remote_changed = [], []
+    missing = [r for _, r in wanted if not (workspace_root / r["path"]).exists()]
+    if missing:
+        found = find_unconfigured_repos(config, workspace_root, skip_dirs)
+        for repo in missing:
+            for path, url in found:
+                if url and same_url(url, repo["url"]):
+                    moved.append((repo["path"], path, repo["url"]))
+    for _, repo in wanted:
+        full_path = workspace_root / repo["path"]
+        if (full_path / ".git").exists():
+            origin = origin_url(full_path)
+            if origin and not same_url(origin, repo["url"]):
+                remote_changed.append((repo["path"], repo["url"], origin))
+    return moved, remote_changed
+
+
+def add_command(repo, path=None, url=None):
+    """The config add command that records repo at a new path or URL, keeping its mode."""
+    path = path or repo["path"]
+    cmd = f"workspace config add {url or repo['url']} --path {path}"
+    if path.startswith("external-code/") and repo["path"].startswith("external-code/"):
+        if external_mode(repo) != DEFAULT_EXTERNAL_MODE:
+            cmd += f" --mode {external_mode(repo)}"
+        if repo.get("upstream"):
+            cmd += f" --upstream {repo['upstream']}"
+    return cmd
+
+
+def say_drift_fixes(config, workspace_root, moved, remote_changed):
+    """Print the commands that fix each drift finding."""
+    repos = {r["path"]: r for _, r in configured_repos(config)}
+    for config_path, disk_path, _ in moved:
+        say()
+        say(f"Put {disk_path} back where config has it with:")
+        say(f"  workspace move {disk_path} {config_path}")
+        say("Or record where it is now with:")
+        say(f"  workspace config remove {config_path}")
+        say(f"  {add_command(repos[config_path], path=disk_path)}")
+    for path, url, origin in remote_changed:
+        say()
+        say(f"If {path} moved on its host, record its new URL with:")
+        say(f"  workspace config remove {path}")
+        say(f"  {add_command(repos[path], url=origin)}")
+        say("If its origin is wrong instead, reset it with:")
+        say(f"  git -C {workspace_root / path} remote set-url origin {url}")
+
+
 def repo_name(url):
     """The repo's name from its URL: git@host:you/my-app.git -> my-app."""
     name = re.split(r"[/:]", url.rstrip("/"))[-1]
@@ -831,31 +896,41 @@ def cmd_scan(args):
     """List git repos in the workspace that config doesn't list."""
     config = load_config()
     workspace_root = get_workspace_root(config)
-    skip_dirs = set(get_machine_config(config).get("skip", []))
+    machine_config = get_machine_config(config)
+    skip_dirs = set(machine_config.get("skip", []))
     found = find_unconfigured_repos(config, workspace_root, skip_dirs)
+    moved, _ = find_drift(config, workspace_root, machine_config, skip_dirs)
+    moved_to = {disk_path: config_path for config_path, disk_path, _ in moved}
 
     if args.json:
-        repos = [{"path": p, "section": p.split("/")[0], "url": u} for p, u in found]
+        repos = []
+        for p, u in found:
+            entry = {"path": p, "section": p.split("/")[0], "url": u}
+            if p in moved_to:
+                entry["config_path"] = moved_to[p]
+            repos.append(entry)
         print(json.dumps({"repos": repos}, indent=2))
         return
     if not found:
         say(f"Every repo in {workspace_root} is in config")
         return
 
-    with_remote = [(p, u) for p, u in found if u]
-    no_remote = [p for p, u in found if not u]
+    groups = [
+        ("Moved, so config has it at another path",
+         [(p, f"config: {moved_to[p]}") for p, u in found if p in moved_to]),
+        ("Not in config", [(p, u) for p, u in found if u and p not in moved_to]),
+        ("No remote, so config can't record them", [(p, "") for p, u in found if not u]),
+    ]
     width = max(len(p) for p, _ in found)
-    if with_remote:
-        print("Not in config")
-        for p, u in with_remote:
-            print(f"  {p:{width}}  {u}")
-    if no_remote:
-        if with_remote:
+    for i, (heading, rows) in enumerate(g for g in groups if g[1]):
+        if i:
             print()
-        print("No remote, so config can't record them")
-        for p in no_remote:
-            print(f"  {p}")
+        print(heading)
+        for p, detail in rows:
+            print(f"  {p:{width}}  {detail}".rstrip())
     print()
+    with_remote = groups[1][1]
+    no_remote = groups[2][1]
 
     total = f"{count(len(found), 'repo')} not in config"
     say(total + (f", {len(no_remote)} with no remote" if no_remote else ""))
@@ -866,6 +941,7 @@ def cmd_scan(args):
     if no_remote:
         say()
         say("A repo with no remote exists only on this disk. Push it to a remote to back it up and add it to config.")
+    say_drift_fixes(config, workspace_root, moved, [])
 
 
 def workspace_path(workspace_root, arg):
@@ -1256,7 +1332,9 @@ def cmd_validate(args):
             if org in machine.get("skip_orgs", []):
                 errors.append(f"Machine {name} has {org} in both only_orgs and skip_orgs; it is skipped")
 
-    # Check repos
+    # Check repos, and whether missing ones were moved or their remotes changed (ADR-0014)
+    moved, remote_changed = find_drift(config, workspace_root, machine_config, skip_dirs)
+    moved_from = {config_path for config_path, _, _ in moved}
     for section in REPO_SECTIONS:
         if section in skip_dirs:
             continue
@@ -1266,8 +1344,12 @@ def cmd_validate(args):
             if not machine_gets_repo(machine_config, skip_dirs, section, rel_path):
                 continue
             full_path = workspace_root / rel_path
-            if not full_path.exists():
+            if not full_path.exists() and rel_path not in moved_from:
                 errors.append(f"Missing repo: {rel_path}")
+    for config_path, disk_path, _ in moved:
+        errors.append(f"Missing repo: {config_path} (a clone of its URL is at {disk_path})")
+    for path, url, origin in remote_changed:
+        errors.append(f"Remote changed: {path} has origin {origin}, config has {url}")
 
     # Check the external-code guard
     external_dir = workspace_root / "external-code"
@@ -1309,6 +1391,8 @@ def cmd_validate(args):
         say("Warnings:")
         for w in warnings:
             say(f"  {w}")
+    if not args.json:
+        say_drift_fixes(config, workspace_root, moved, remote_changed)
     if not errors and not warnings and not args.json:
         say("Workspace is in sync with config.")
 
@@ -1508,7 +1592,7 @@ EXAMPLES
 NOTES
   Reports missing items but still exits 0. To fail on them:
     workspace validate
-  The --json output only ever gains fields; existing ones keep their names.
+  From 1.0.0, the --json output only ever gains fields.
 
 EXIT CODES
   0 fine   2 bad usage, or no usable config
@@ -1553,10 +1637,13 @@ EXAMPLES
 
 NOTES
   Missing directories, repos, the dotfiles link, or a machine name are errors.
+  So is a clone whose origin differs from its url in config. A missing repo
+  that's cloned somewhere else in the workspace is reported with where it is.
+  Both print the commands that fix them.
   Extra org directories under code/, a stale dotfiles link, and a missing
   external-code/CLAUDE.md are warnings.
-  Works offline.
-  The --json output only ever gains fields; existing ones keep their names.
+  Works offline. Runs git once for each cloned repo.
+  From 1.0.0, the --json output only ever gains fields.
 
 EXIT CODES
   0 in sync, or warnings only   1 out of sync   2 bad usage, or no usable config
@@ -1580,9 +1667,11 @@ NOTES
   levels deep, and shows each repo's origin URL. Changes nothing.
   Repos with no remote are listed on their own: config can't record them, and
   the copy on this disk may be the only one.
+  A repo config has at another path, moved by hand, is listed as moved, with
+  the commands to put it back or record where it is now.
   To add a repo it finds:
     workspace config add <url> --path <path>
-  The --json output only ever gains fields; existing ones keep their names.
+  From 1.0.0, the --json output only ever gains fields.
 
 EXIT CODES
   0 fine, including nothing found   2 bad usage, or no usable config
