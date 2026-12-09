@@ -147,7 +147,6 @@ with a commit to the config repo.
   that work.
 - The plugin layout follows Claude Code's plugin format, so changes to that
   format mean maintenance here.
-- Asking before each host change is slower when there are many of them.
 - Classifying repos as yours or theirs by remote owner can be wrong, for example
   for a personal fork of an employer's repo. The skill proposes and the person
   confirms.
