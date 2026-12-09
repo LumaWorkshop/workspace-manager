@@ -64,8 +64,8 @@ future feature, because moving repos is the risky part.
 marketplace:
 
 ```
-/plugin marketplace add lumaworkshop/workspace-manager
-/plugin install workspace
+/plugin marketplace add LumaWorkshop/workspace-manager
+/plugin install workspace@workspace-manager
 ```
 
 The plugin is named `workspace`, so later skills (for example, one for adding

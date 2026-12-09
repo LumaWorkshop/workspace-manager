@@ -1,0 +1,12 @@
+{
+  "name": "workspace-manager",
+  "description": "Claude Code skills for workspace-manager, the workspace command",
+  "owner": { "name": "LumaWorkshop" },
+  "plugins": [
+    {
+      "name": "workspace",
+      "source": "./plugins/workspace",
+      "description": "Skills that drive the workspace command: moving and reorganizing repos safely"
+    }
+  ]
+}

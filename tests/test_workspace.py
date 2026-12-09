@@ -1337,6 +1337,49 @@ class TestExternalCode(SafeTestCase):
             self.assertIn("Missing external-code/CLAUDE.md", f.getvalue())
 
 
+class TestPlugin(SafeTestCase):
+    """The Claude Code plugin: manifests that agree, and skills that only offer real commands."""
+
+    REPO = Path(__file__).resolve().parent.parent
+
+    def skills(self):
+        return sorted((self.REPO / "plugins/workspace/skills").glob("*/SKILL.md"))
+
+    def test_marketplace_lists_the_plugin_under_its_own_name(self):
+        market = json.loads((self.REPO / ".claude-plugin/marketplace.json").read_text())
+        entry = market["plugins"][0]
+        plugin_dir = self.REPO / entry["source"]
+        manifest = json.loads((plugin_dir / ".claude-plugin/plugin.json").read_text())
+        self.assertEqual(entry["name"], manifest["name"])
+        self.assertTrue(entry["source"].startswith("./"))
+
+    def test_every_skill_has_a_name_and_description(self):
+        self.assertTrue(self.skills())
+        for skill in self.skills():
+            with self.subTest(skill.parent.name):
+                text = skill.read_text()
+                self.assertTrue(text.startswith("---\n"))
+                front = text.split("---\n")[1]
+                self.assertIn(f"name: {skill.parent.name}\n", front)
+                self.assertRegex(front, r"\ndescription: \S")
+
+    def test_skills_only_offer_commands_that_parse(self):
+        parser, subcommands = ws.build_parser()
+        for skill in self.skills():
+            commands = re.findall(r"`(workspace [^`]+)`|^(workspace .+)$", skill.read_text(), re.M)
+            commands = [a or b for a, b in commands]
+            self.assertTrue(commands)
+            for command in commands:
+                with self.subTest(command):
+                    argv = re.sub(r"\[([^]]*)\]", lambda m: m.group(1).split()[0], command)
+                    argv = re.sub(r"<[^>]+>", "x", argv).split()[1:]
+                    if len(argv) == 1:  # a mention of the command, not a full command line
+                        self.assertIn(argv[0], subcommands)
+                        continue
+                    with redirect_stderr(io.StringIO()):
+                        parser.parse_args(argv)
+
+
 class TestExampleConfig(SafeTestCase):
     def test_packaged_example_loads(self):
         """The example config that config init copies must pass load_config."""

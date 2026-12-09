@@ -31,6 +31,17 @@ workspace init
 
 Update later with `uv tool upgrade workspace-manager`.
 
+### Claude Code skills
+
+This repo is also a Claude Code plugin marketplace. The `workspace` plugin's `workspace-move` skill moves and reorganizes repos with `workspace move`, then checks and offers to repair what a move breaks, such as Python virtual environments and Claude Code's history for the old path. It asks before each repair, and before anything that changes a git host.
+
+```
+/plugin marketplace add LumaWorkshop/workspace-manager
+/plugin install workspace@workspace-manager
+```
+
+Then ask Claude to move a repo, or run `/workspace:workspace-move`.
+
 ## Example Layout
 
 ```
