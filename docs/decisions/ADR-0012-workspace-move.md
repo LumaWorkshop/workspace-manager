@@ -96,7 +96,8 @@ Each move appends one line to `$XDG_STATE_HOME/workspace-manager/moves.jsonl`
 - the time
 - the machine name
 - the workspace root
-- `from` and `to`, both relative and absolute
+- `path_from` and `path_to`, and the same as absolute paths in `path_from_abs`
+  and `path_to_abs`
 - what the check found
 
 **A move is reversed by moving it back,** which is itself logged. The log lives

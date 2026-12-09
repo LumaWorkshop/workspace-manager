@@ -99,19 +99,21 @@ Existing directories are skipped. Existing repos are not re-cloned. Studio proje
 
 ## Configuration
 
-Config lives in `~/.config/workspace-manager/config.json` (or `$XDG_CONFIG_HOME/workspace-manager/config.json` if set). Run `workspace config path` to print the directory. See [src/workspace/config.example.json](src/workspace/config.example.json) for the full schema.
+Config lives in `~/.config/workspace-manager/` (or `$XDG_CONFIG_HOME/workspace-manager/` if set), in two files. Run `workspace config path` to print the directory.
+
+- **`config.json`** is shared by every machine: what the workspace should contain.
+- **`config.local.json`** belongs to one machine and is never shared. It holds the machine's name: `{"machine": "macbook-personal"}`. See [src/workspace/config.example.json](src/workspace/config.example.json) for the full schema.
 
 <details>
 <summary><b>[Expand Key Fields]</b> 👈</summary>
 
 | Field | Description |
 |---|---|
-| `machine` | Name of this machine (used to look up per-machine settings); overridden by `WORKSPACE_MACHINE` env |
 | `workspace_root` | Path to workspace root (default: `~/Workspace`) |
-| `dotfiles` | Path to your dotfiles directory (default: `~/.local/share/chezmoi`) |
-| `code.repos` / `external-code.repos` / `notebooks.repos` / `knowledge.repos` | Repos to clone, each with `url` and `path` |
-| `external-code.repos[].mode` | `read` (default; push disabled), `contrib` (sending changes upstream), or `use` (loaded by path; push disabled) |
-| `external-code.repos[].upstream` | For `contrib`: the original repo, added as the `upstream` remote (push disabled) and fetched by `pull` |
+| `dotfiles` | Path to your dotfiles directory, linked as `~/Workspace/dotfiles`. Leave it out and there's no link |
+| `repos` | Repos to clone, each with `url` and `path`. The path's first part is its section: `code/<org>/<name>`, `external-code/<name>`, `notebooks/<name>`, or `knowledge/<name>` |
+| `repos[].mode` | For `external-code/` repos: `read` (default; push disabled), `contrib` (sending changes upstream), or `use` (loaded by path; push disabled) |
+| `repos[].upstream` | For `contrib`: the original repo, added as the `upstream` remote (push disabled) and fetched by `pull` |
 | `studio.categories` | Subdirectories to create under `studio/` |
 | `machines.<name>.skip` | Top-level directories to skip on this machine |
 | `machines.<name>.skip_orgs` | Orgs under `code/` this machine doesn't get; wins over `only_orgs` |
@@ -126,15 +128,15 @@ This tool is very flexible when supporting multiple machine types.
 <details>
 <summary><b>[Expand Details]</b> 👈</summary>
 
-A single `config.json` holds settings for all your machines. The `WORKSPACE_MACHINE` variable tells the tool which machine it's running on, so it can apply the specific per-machine overrides.
+A single `config.json` holds settings for all your machines. Each machine's name, in its own `config.local.json`, tells the tool which machine it's running on, so it can apply that machine's settings.
 
-**Set the machine name** by creating a `.env` file in the config directory:
+**Set the machine name** on each machine:
 
 ```
-echo "WORKSPACE_MACHINE=macbook-personal" > "$(workspace config path)/.env"
+echo '{"machine": "macbook-personal"}' > "$(workspace config path)/config.local.json"
 ```
 
-The tool checks `.env` first, then the `WORKSPACE_MACHINE` env var, then the `machine` field in `config.json`.
+`$WORKSPACE_MACHINE` overrides it. The name is never read from `config.json`, because every machine shares that file.
 
 **Managing your config** — choose one:
 
@@ -144,7 +146,7 @@ The tool checks `.env` first, then the `WORKSPACE_MACHINE` env var, then the `ma
    ```
    workspace config clone git@github.com:you/workspace-config.git
    ```
-   Simply add a single `config.json` to the repo. The `.env` file is per-machine, so add `.env` to that repo's `.gitignore`.
+   Simply add a single `config.json` to the repo. `config.local.json` is per-machine, so add it to that repo's `.gitignore`.
 
 3. **Many config files** — for advanced use cases.
 

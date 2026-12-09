@@ -38,8 +38,8 @@ We will print these shapes, as 2-space JSON, to stdout:
   "config_repo": "/Users/you/Workspace/code/personal/workspace-config",
   "directories": [{ "name": "code", "status": "ok" }],
   "repos": [
-    { "section": "code", "path": "code/personal/app", "status": "ok" },
-    { "section": "external-code", "path": "external-code/lib", "status": "missing", "mode": "read" }
+    { "section": "code", "path": "code/personal/app", "url": "git@github.com:you/app.git", "status": "ok" },
+    { "section": "external-code", "path": "external-code/lib", "url": "https://github.com/someone/lib.git", "status": "missing", "mode": "read" }
   ]
 }
 ```

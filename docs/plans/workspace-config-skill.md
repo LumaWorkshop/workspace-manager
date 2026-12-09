@@ -96,8 +96,8 @@ plugins/workspace/
      more than one machine.
    - **For a repo:** print `gh repo create <name> --private` and the
      `workspace config clone <url>` that follows. Don't run either.
-   - Suggest a machine name from the hostname, then write `.env` and make sure
-     `.env` is in the config repo's `.gitignore`.
+   - Suggest a machine name from the hostname, then write `config.local.json`
+     and make sure it's in the config repo's `.gitignore`.
    - Run `workspace scan --json`. Classify each repo by comparing its remote
      owner with `gh api user` and `gh api user/orgs` when `gh` is available, and
      ask the person to confirm.
