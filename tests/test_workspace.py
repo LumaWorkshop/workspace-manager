@@ -1618,6 +1618,13 @@ class TestJsonOutput(ConfigFileTestCase):
             with patch.dict(os.environ, {"WORKSPACE_MACHINE": "override"}):
                 self.assertEqual(ws.get_machine_name({}), "override")
 
+    def test_machine_in_the_shared_config_is_never_used(self):
+        local = self.root / "config.local.json"
+        with patch.object(ws, "LOCAL_CONFIG_FILE", local), patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}):
+            self.assertIsNone(ws.get_machine_name({"machine": "shared"}))
+            local.write_text('{"machine": ""}')
+            self.assertIsNone(ws.get_machine_name({"machine": "shared"}))
+
     def test_bad_config_local_json_is_refused(self):
         local = self.root / "config.local.json"
         local.write_text("{bad")
