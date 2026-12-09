@@ -204,7 +204,7 @@ folder would mean relinking media in every existing production.
 ## Follow-up
 
 - Rewrite the "Exception: studio/" principle in `docs/workspace-design.md`.
-- Update `studio.categories` in the example config, the README layout and
+- Update the studio folders (now `layout`, [ADR-0017](ADR-0017-layout.md)) in the example config, the README layout and
   studio conventions (dropping the "production-related design assets" exception),
   and `docs/sync-workflow.md`.
 - `validate`: report configured collections that are missing.

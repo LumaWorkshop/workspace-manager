@@ -182,6 +182,17 @@ def check_config(config):
                 code=EXIT_CANNOT_RUN,
             )
 
+    # Layout folders are created inside the workspace, never outside it (ADR-0017)
+    for i, rel in enumerate(config.get("layout", [])):
+        if not isinstance(rel, str) or not rel or rel.startswith(("/", "~")) or ".." in rel.split("/"):
+            refuse(
+                "Config has a layout folder outside the workspace",
+                [f"layout[{i}] in {CONFIG_FILE} is {rel!r}; use a path inside the workspace, such as studio/productions"],
+                "Fix it with",
+                "workspace config edit",
+                code=EXIT_CANNOT_RUN,
+            )
+
     # A misspelled org would silently skip or include nothing (ADR-0013).
     orgs = config_orgs(config)
     for name, machine in config.get("machines", {}).items():
@@ -541,19 +552,18 @@ def cmd_init(args):
                     org_path.mkdir(parents=True, exist_ok=True)
                     say(f"  Created code/{org}/")
 
-    # Step 4: Create studio category directories
-    if "studio" not in skip_dirs:
-        categories = config.get("studio", {}).get("categories", [])
-        for cat in categories:
-            cat_path = workspace_root / "studio" / cat
-            if cat_path.exists():
-                say(f"  studio/{cat}/ exists")
-            else:
-                if args.dry_run:
-                    say(f"  [dry-run] Would create studio/{cat}/")
-                else:
-                    cat_path.mkdir(parents=True, exist_ok=True)
-                    say(f"  Created studio/{cat}/")
+    # Step 4: Create the layout's folders (ADR-0017)
+    for rel in config.get("layout", []):
+        rel = rel.rstrip("/")
+        if rel.split("/")[0] in skip_dirs:
+            continue
+        if (workspace_root / rel).exists():
+            say(f"  {rel}/ exists")
+        elif args.dry_run:
+            say(f"  [dry-run] Would create {rel}/")
+        else:
+            (workspace_root / rel).mkdir(parents=True, exist_ok=True)
+            say(f"  Created {rel}/")
 
     # Step 5: Create dotfiles symlink
     dotfiles_target = Path(config["dotfiles"]).expanduser() if config.get("dotfiles") else None
@@ -1513,7 +1523,7 @@ NOTES
   for contrib, an upstream remote that can't be pushed to. Repos already
   cloned are brought in line, changing only what differs.
   Writes external-code/CLAUDE.md, a guard for AI agents, unless one exists.
-  Studio repos are never cloned; studio/ only gets its category directories.
+  Creates the folders listed in layout, such as studio/productions.
   Cloning needs a network.
 
 EXIT CODES

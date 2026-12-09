@@ -35,17 +35,15 @@
       "path": "knowledge/second-brain"
     }
   ],
-  "studio": {
-    "categories": [
-      "productions",
-      "assets/music",
-      "assets/sound-effects",
-      "assets/luts",
-      "assets/templates",
-      "assets/graphics",
-      "video-editor"
-    ]
-  },
+  "layout": [
+    "studio/productions",
+    "studio/assets/music",
+    "studio/assets/sound-effects",
+    "studio/assets/luts",
+    "studio/assets/templates",
+    "studio/assets/graphics",
+    "studio/video-editor"
+  ],
   "machines": {
     "macbook-personal": {
       "skip": [],

@@ -114,7 +114,7 @@ Config lives in `~/.config/workspace-manager/` (or `$XDG_CONFIG_HOME/workspace-m
 | `repos` | Repos to clone, each with `url` and `path`. The path's first part is its section: `code/<org>/<name>`, `external-code/<name>`, `notebooks/<name>`, or `knowledge/<name>` |
 | `repos[].mode` | For `external-code/` repos: `read` (default; push disabled), `contrib` (sending changes upstream), or `use` (loaded by path; push disabled) |
 | `repos[].upstream` | For `contrib`: the original repo, added as the `upstream` remote (push disabled) and fetched by `pull` |
-| `studio.categories` | Subdirectories to create under `studio/` |
+| `layout` | Extra folders for `init` to create, as paths in the workspace such as `studio/productions`. A machine that skips a top-level folder skips its layout folders too |
 | `machines.<name>.skip` | Top-level directories to skip on this machine |
 | `machines.<name>.skip_orgs` | Orgs under `code/` this machine doesn't get; wins over `only_orgs` |
 | `machines.<name>.only_orgs` | The only orgs under `code/` this machine gets |

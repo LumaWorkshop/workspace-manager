@@ -130,7 +130,7 @@ def make_config(tmpdir, **overrides):
             {"url": "git@github.com:test/tax-prep.git", "path": "notebooks/tax-prep"},
             {"url": "git@github.com:test/second-brain.git", "path": "knowledge/second-brain"},
         ],
-        "studio": {"categories": ["productions", "music"]},
+        "layout": ["studio/productions", "studio/music"],
         "machines": {"test-machine": overrides.get("machine_config", {})},
     }
     config.update({k: v for k, v in overrides.items() if k != "machine_config"})
@@ -311,7 +311,7 @@ class TestInitCreatesDirectories(SafeTestCase):
             self.assertTrue((workspace_root / "code" / "personal").exists())
             self.assertTrue((workspace_root / "code" / "org-1").exists())
 
-    def test_creates_studio_categories(self):
+    def test_creates_layout_folders(self):
         with TemporaryDirectory() as tmpdir:
             config = make_config(tmpdir)
             workspace_root = Path(tmpdir)
@@ -1118,6 +1118,8 @@ class TestMessages(SafeTestCase):
              {"repos": [{"url": "u", "path": "code/x"}]}, False, ws.EXIT_CANNOT_RUN),
             ("repo outside the repo sections", ["status"],
              {"repos": [{"url": "u", "path": "studio/x"}]}, False, ws.EXIT_CANNOT_RUN),
+            ("layout folder outside the workspace", ["status"],
+             {"layout": ["../elsewhere"]}, False, ws.EXIT_CANNOT_RUN),
             ("mode on a repo outside external-code/", ["status"],
              {"repos": [{"url": "u", "path": "code/p/x", "mode": "read"}]}, False, ws.EXIT_CANNOT_RUN),
             ("add without url", ["config", "add"], valid, False, ws.EXIT_CANNOT_RUN),
