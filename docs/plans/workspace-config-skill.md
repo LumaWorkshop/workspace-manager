@@ -186,6 +186,34 @@ no outward command ran.
 
 ## Later, separately
 
+- **Other machines pick up moves made elsewhere.** A move updates the shared
+  config, but each machine's clones, venvs and agent state are its own, so the
+  move has to be re-run on each machine, with its own checks and repairs, and
+  never automatically. Two steps:
+  1. **Soon: `init` and `pull` point out moved repos.** After pulling the
+     config, a clone still at its old path is already reported by `validate`
+     ([ADR-0014](../decisions/ADR-0014-drift-checks.md)), with the
+     `workspace move` that fixes it. `init` and `pull` should say so too, so a
+     machine notices the first time it's used. This covers repos in config,
+     which is most moves.
+  2. **Later: move migrations in the config repo,** for folders that aren't
+     repos in config, such as studio folders or notebooks with no remote. Each
+     move is recorded in the config repo with an ID that's unique and sorts by
+     time, and each machine keeps the IDs it has applied in its state folder.
+     Pulling the config then shows the pending ones, which are proposed in
+     order and applied through `workspace move` and the `workspace-move`
+     skill's repairs. Needs its own ADR. Open questions:
+     - **The ID:** a UUIDv7 is unique and starts with a timestamp, so it sorts
+       in the order moves were made. Alternatively a timestamp plus a short
+       random suffix.
+     - **Where:** `migrations.json` beside `config.json`, since it's an
+       append-only history rather than what the workspace should contain, or a
+       section in `config.json`.
+     - **Conflicts:** a destination that already exists on that machine, a
+       move whose source was never there, and moves that depend on each other
+       (`a → b`, then `b → c`).
+     - **Old migrations:** whether they're ever pruned, once every machine has
+       applied them.
 - **Discovering repos outside `~/Workspace`** and proposing moves into it. This
   gets its own ADR, because moving repos is the risk this plan avoids.
 - **Further skills in the `workspace` plugin,** such as one for adding repos.
