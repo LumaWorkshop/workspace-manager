@@ -15,7 +15,7 @@ Each project is its own git repo. There is no monorepo or sync daemon. Machines 
 | `studio/<medium>/<project>/` | Git + LFS, or manual backup | Large binary assets need special handling |
 | `external-code/<repo>/` | Git clone per repo | Other people's code; `read`, `contrib`, or `use` mode sets the remotes ([ADR-0005](decisions/ADR-0005-external-code.md), provisional) |
 | `knowledge/<item>/` | Git, cloud sync, or git clone | PKM vault syncs via cloud or git; reference items cloned via git |
-| `dotfiles` | Symlink to dotfiles manager | Path configured in config.json, defaults to chezmoi |
+| `dotfiles` | Symlink to dotfiles manager | Only when `dotfiles` is set in config.json |
 
 ## Per-machine config
 
@@ -23,7 +23,6 @@ Each machine has a different subset of the workspace. The `machines` section of 
 
 ```json
 {
-  "machine": "macbook-personal",
   "machines": {
     "macbook-personal": {
       "skip": [],

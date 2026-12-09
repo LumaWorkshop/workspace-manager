@@ -24,7 +24,7 @@ def default_config_dir():
 
 CONFIG_DIR = default_config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
-ENV_FILE = CONFIG_DIR / ".env"
+LOCAL_CONFIG_FILE = CONFIG_DIR / "config.local.json"
 CONFIG_EXAMPLE = resources.files("workspace") / "config.example.json"
 
 
@@ -150,40 +150,44 @@ def check_config(config):
             "Config still has toolkits repos",
             [
                 f"toolkits.repos in {CONFIG_FILE}",
-                "toolkits/ is retired. Move each repo to external-code.repos with a mode",
-                "(read, contrib, or use), or to code.repos if it's yours.",
+                "toolkits/ is retired. Move each repo to repos, under external-code/ with",
+                "a mode (read, contrib, or use), or under code/<org>/ if it's yours.",
             ],
             "Fix it with",
             "workspace config edit",
             code=EXIT_CANNOT_RUN,
         )
 
-    # Validate repo entries have required fields
-    for section in REPO_SECTIONS:
-        for i, repo in enumerate(config.get(section, {}).get("repos", [])):
-            if "url" not in repo or "path" not in repo:
-                refuse(
-                    "Config has a repo without a url or path",
-                    [f"{section}.repos[{i}] in {CONFIG_FILE}"],
-                    "Fix it with",
-                    "workspace config edit",
-                    code=EXIT_CANNOT_RUN,
-                )
-
-    for i, repo in enumerate(config.get("external-code", {}).get("repos", [])):
-        mode = external_mode(repo)
-        if mode not in EXTERNAL_MODES:
+    # Each repo's section is the first part of its path, so the path must name one
+    for i, repo in enumerate(config.get("repos", [])):
+        problem = None
+        if "url" not in repo or "path" not in repo:
+            problem = "has no url or path"
+        else:
+            parts = repo["path"].rstrip("/").split("/")
+            if repo["path"].startswith("/") or ".." in parts or parts[0] not in REPO_SECTIONS:
+                problem = f"has path {repo['path']}; paths start with one of {', '.join(s + '/' for s in REPO_SECTIONS)}"
+            elif parts[0] == "code" and len(parts) < 3:
+                problem = f"has path {repo['path']}; code repos go under an org: code/<org>/<name>"
+            elif parts[0] != "external-code" and ("mode" in repo or "upstream" in repo):
+                problem = f"has mode or upstream, which only apply to external-code/ repos"
+            elif external_mode(repo) not in EXTERNAL_MODES:
+                problem = f"has mode {external_mode(repo)!r}; use one of {', '.join(EXTERNAL_MODES)}"
+        if problem:
             refuse(
-                "Config has an external-code repo with an unknown mode",
-                [f"external-code.repos[{i}] has mode {mode!r}; use one of {', '.join(EXTERNAL_MODES)}"],
+                "Config has a repo it can't use",
+                [f"repos[{i}] in {CONFIG_FILE} {problem}"],
                 "Fix it with",
                 "workspace config edit",
                 code=EXIT_CANNOT_RUN,
             )
-        if not repo["path"].startswith("external-code/"):
+
+    # Layout folders are created inside the workspace, never outside it (ADR-0017)
+    for i, rel in enumerate(config.get("layout", [])):
+        if not isinstance(rel, str) or not rel or rel.startswith(("/", "~")) or ".." in rel.split("/"):
             refuse(
-                "Config has an external-code repo outside external-code/",
-                [f"external-code.repos[{i}] has path {repo['path']}"],
+                "Config has a layout folder outside the workspace",
+                [f"layout[{i}] in {CONFIG_FILE} is {rel!r}; use a path inside the workspace, such as studio/productions"],
                 "Fix it with",
                 "workspace config edit",
                 code=EXIT_CANNOT_RUN,
@@ -208,9 +212,9 @@ def check_config(config):
 def config_orgs(config):
     """The orgs under code/, taken from the code repos' paths."""
     orgs = []
-    for repo in config.get("code", {}).get("repos", []):
+    for section, repo in configured_repos(config):
         parts = repo["path"].split("/")
-        if len(parts) >= 3 and parts[1] not in orgs:
+        if section == "code" and len(parts) >= 3 and parts[1] not in orgs:
             orgs.append(parts[1])
     return orgs
 
@@ -240,9 +244,16 @@ def write_config(config):
     os.replace(tmp, target)
 
 
+def repo_section(repo):
+    """A repo's section: the first part of its path."""
+    return repo["path"].split("/")[0]
+
+
 def configured_repos(config):
-    """Every configured repo, as (section, repo) pairs."""
-    return [(section, repo) for section in REPO_SECTIONS for repo in config.get(section, {}).get("repos", [])]
+    """Every configured repo, as (section, repo) pairs, grouped by section in REPO_SECTIONS order."""
+    repos = config.get("repos", [])
+    order = {s: i for i, s in enumerate(REPO_SECTIONS)}
+    return sorted(((repo_section(r), r) for r in repos), key=lambda pair: order.get(pair[0], len(order)))
 
 
 def origin_url(path):
@@ -451,19 +462,25 @@ def get_workspace_root(config):
 
 
 def get_machine_name(config):
-    """Get machine name: .env file > WORKSPACE_MACHINE env var > config.json."""
-    if ENV_FILE.exists():
-        for line in ENV_FILE.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            key, _, value = line.partition("=")
-            if key.strip() == "WORKSPACE_MACHINE":
-                return value.strip() or None
-    machine = os.environ.get("WORKSPACE_MACHINE")
-    if machine:
-        return machine
-    return config.get("machine") or None
+    """This machine's name: $WORKSPACE_MACHINE, then "machine" in config.local.json.
+
+    Never config.json, which every machine shares.
+    """
+    if os.environ.get("WORKSPACE_MACHINE"):
+        return os.environ["WORKSPACE_MACHINE"]
+    if not LOCAL_CONFIG_FILE.exists():
+        return None
+    try:
+        local = json.loads(LOCAL_CONFIG_FILE.read_text())
+    except json.JSONDecodeError as e:
+        refuse(
+            f"{LOCAL_CONFIG_FILE.name} isn't valid JSON",
+            [f"{LOCAL_CONFIG_FILE}: {e}"],
+            "Fix it, or see where it is with",
+            "workspace config path",
+            code=EXIT_CANNOT_RUN,
+        )
+    return local.get("machine") or None
 
 
 def get_machine_config(config):
@@ -535,25 +552,25 @@ def cmd_init(args):
                     org_path.mkdir(parents=True, exist_ok=True)
                     say(f"  Created code/{org}/")
 
-    # Step 4: Create studio category directories
-    if "studio" not in skip_dirs:
-        categories = config.get("studio", {}).get("categories", [])
-        for cat in categories:
-            cat_path = workspace_root / "studio" / cat
-            if cat_path.exists():
-                say(f"  studio/{cat}/ exists")
-            else:
-                if args.dry_run:
-                    say(f"  [dry-run] Would create studio/{cat}/")
-                else:
-                    cat_path.mkdir(parents=True, exist_ok=True)
-                    say(f"  Created studio/{cat}/")
+    # Step 4: Create the layout's folders (ADR-0017)
+    for rel in config.get("layout", []):
+        rel = rel.rstrip("/")
+        if rel.split("/")[0] in skip_dirs:
+            continue
+        if (workspace_root / rel).exists():
+            say(f"  {rel}/ exists")
+        elif args.dry_run:
+            say(f"  [dry-run] Would create {rel}/")
+        else:
+            (workspace_root / rel).mkdir(parents=True, exist_ok=True)
+            say(f"  Created {rel}/")
 
     # Step 5: Create dotfiles symlink
-    dotfiles_target_str = config.get("dotfiles", "~/.local/share/chezmoi")
-    dotfiles_target = Path(dotfiles_target_str).expanduser()
+    dotfiles_target = Path(config["dotfiles"]).expanduser() if config.get("dotfiles") else None
     dotfiles_link = workspace_root / "dotfiles"
-    if dotfiles_link.exists() or dotfiles_link.is_symlink():
+    if dotfiles_target is None:
+        pass
+    elif dotfiles_link.exists() or dotfiles_link.is_symlink():
         say(f"  dotfiles symlink exists")
     elif dotfiles_target.exists():
         if args.dry_run:
@@ -580,45 +597,41 @@ def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
     """Clone all repos defined in config. Returns how many clones failed."""
     failed = 0
 
-    for section in REPO_SECTIONS:
-        if section in skip_dirs:
+    for section, repo in configured_repos(config):
+        url = repo["url"]
+        rel_path = repo["path"]
+        if not machine_gets_repo(machine_config, skip_dirs, section, rel_path):
             continue
-        repos = config.get(section, {}).get("repos", [])
-        for repo in repos:
-            url = repo["url"]
-            rel_path = repo["path"]
-            if not machine_gets_repo(machine_config, skip_dirs, section, rel_path):
-                continue
 
-            full_path = workspace_root / rel_path
-            if full_path.exists():
-                say(f"  {rel_path} exists")
-                if section == "external-code":
-                    changes, ok = ensure_external(repo, full_path, dry_run)
-                    for what in changes:
-                        say(f"    {'[dry-run] Would set ' if dry_run else ''}{what}")
-                    if not ok:
-                        failed += 1
-                continue
-
-            if dry_run:
-                mode = f" ({external_mode(repo)})" if section == "external-code" else ""
-                say(f"  [dry-run] Would clone {url} -> {rel_path}{mode}")
-            else:
-                say(f"  Cloning {url} -> {rel_path}...")
-                full_path.parent.mkdir(parents=True, exist_ok=True)
-                result = subprocess.run(
-                    ["git", "clone", url, str(full_path)],
-                    capture_output=True,
-                    text=True,
-                )
-                if result.returncode != 0:
-                    say(f"    Error: {result.stderr.strip()}")
+        full_path = workspace_root / rel_path
+        if full_path.exists():
+            say(f"  {rel_path} exists")
+            if section == "external-code":
+                changes, ok = ensure_external(repo, full_path, dry_run)
+                for what in changes:
+                    say(f"    {'[dry-run] Would set ' if dry_run else ''}{what}")
+                if not ok:
                     failed += 1
-                else:
-                    say(f"    Cloned.")
-                    if section == "external-code" and not set_up_external(repo, full_path):
-                        failed += 1
+            continue
+
+        if dry_run:
+            mode = f" ({external_mode(repo)})" if section == "external-code" else ""
+            say(f"  [dry-run] Would clone {url} -> {rel_path}{mode}")
+        else:
+            say(f"  Cloning {url} -> {rel_path}...")
+            full_path.parent.mkdir(parents=True, exist_ok=True)
+            result = subprocess.run(
+                ["git", "clone", url, str(full_path)],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                say(f"    Error: {result.stderr.strip()}")
+                failed += 1
+            else:
+                say(f"    Cloned.")
+                if section == "external-code" and not set_up_external(repo, full_path):
+                    failed += 1
 
     return failed
 
@@ -816,19 +829,19 @@ def config_add(args):
     for existing_section, repo in configured_repos(config):
         if repo["path"].rstrip("/") == path and repo["url"] == url:
             say("Repo in config")
-            say(f"  exists   {existing_section}.repos  {path}")
+            say(f"  exists   {path}")
             return
         if repo["path"].rstrip("/") == path:
             refuse(
                 f"Another repo is configured at {path}",
-                [f"{existing_section}.repos has {repo['url']} there"],
+                [f"config has {repo['url']} there"],
                 "Add this one at a different path with",
                 f"workspace config add {url} --path <path>",
             )
         if repo["url"] == url:
             refuse(
                 "This repo is already in config at another path",
-                [f"{existing_section}.repos has it at {repo['path']}"],
+                [f"config has it at {repo['path']}"],
                 "To change its path, remove it first with",
                 f"workspace config remove {repo['path']}",
             )
@@ -841,7 +854,7 @@ def config_add(args):
         entry["mode"] = mode
 
     new = copy.deepcopy(config)
-    new.setdefault(section, {}).setdefault("repos", []).append(entry)
+    new.setdefault("repos", []).append(entry)
     write_config(new)
 
     remotes, remotes_ok = [], True
@@ -849,7 +862,7 @@ def config_add(args):
         remotes, remotes_ok = ensure_external(entry, workspace_root / path)
 
     say("Repo in config")
-    say(f"  added    {section}.repos  {path}")
+    say(f"  added    {path}")
     for what in remotes:
         say(f"  set      {what}")
     if not remotes_ok:
@@ -879,10 +892,10 @@ def config_remove(args):
     for section, repo in configured_repos(config):
         if repo["path"].rstrip("/") == path:
             new = copy.deepcopy(config)
-            new[section]["repos"] = [r for r in new[section]["repos"] if r["path"].rstrip("/") != path]
+            new["repos"] = [r for r in new["repos"] if r["path"].rstrip("/") != path]
             write_config(new)
             say("Repo not in config")
-            say(f"  removed  {section}.repos  {path}")
+            say(f"  removed  {path}")
             if (workspace_root / path).exists():
                 say()
                 say(f"The clone at {path} is still on disk; remove does not delete files.")
@@ -1045,33 +1058,29 @@ def moved_config(config, source_rel, dest_rel):
     """
     new = copy.deepcopy(config)
     moves = []
-    for section in REPO_SECTIONS:
-        for repo in list(new.get(section, {}).get("repos", [])):
-            path = repo["path"].rstrip("/")
-            if path != source_rel and not path.startswith(source_rel + "/"):
-                continue
-            new_path = dest_rel + path[len(source_rel):]
-            parts = new_path.split("/")
-            new_section = parts[0]
-            if new_section not in REPO_SECTIONS or (new_section == "code" and len(parts) < 3):
-                refuse(
-                    f"Config can't keep a repo at {new_path}",
-                    [f"{section}.repos has {path}, and repos live under "
-                     f"{', '.join(s + '/' for s in REPO_SECTIONS)} (code repos under code/<org>/)"],
-                    "Move it somewhere config can record, or remove it from config first with",
-                    f"workspace config remove {path}",
-                    code=EXIT_CANNOT_RUN,
-                )
-            repo["path"] = new_path
-            if new_section != section:
-                new[section]["repos"].remove(repo)
-                new.setdefault(new_section, {}).setdefault("repos", []).append(repo)
-            if new_section == "external-code":
-                repo.setdefault("mode", DEFAULT_EXTERNAL_MODE)
-            else:
-                repo.pop("mode", None)
-                repo.pop("upstream", None)
-            moves.append({"path_from": path, "path_to": new_path, "section_from": section, "section_to": new_section})
+    for section, repo in configured_repos(new):
+        path = repo["path"].rstrip("/")
+        if path != source_rel and not path.startswith(source_rel + "/"):
+            continue
+        new_path = dest_rel + path[len(source_rel):]
+        parts = new_path.split("/")
+        new_section = parts[0]
+        if new_section not in REPO_SECTIONS or (new_section == "code" and len(parts) < 3):
+            refuse(
+                f"Config can't keep a repo at {new_path}",
+                [f"config has a repo at {path}, and repos live under "
+                 f"{', '.join(s + '/' for s in REPO_SECTIONS)} (code repos under code/<org>/)"],
+                "Move it somewhere config can record, or remove it from config first with",
+                f"workspace config remove {path}",
+                code=EXIT_CANNOT_RUN,
+            )
+        repo["path"] = new_path
+        if new_section == "external-code":
+            repo.setdefault("mode", DEFAULT_EXTERNAL_MODE)
+        else:
+            repo.pop("mode", None)
+            repo.pop("upstream", None)
+        moves.append({"path_from": path, "path_to": new_path, "section_from": section, "section_to": new_section})
     return new, moves
 
 
@@ -1123,10 +1132,10 @@ def cmd_move(args):
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "machine": get_machine_name(config),
         "workspace_root": str(workspace_root),
-        "from": source_rel,
-        "to": dest_rel,
-        "from_abs": str(source),
-        "to_abs": str(dest),
+        "path_from": source_rel,
+        "path_to": dest_rel,
+        "path_from_abs": str(source),
+        "path_to_abs": str(dest),
         "dry_run": bool(args.dry_run),
         "findings": findings,
         "forced": bool(args.force and findings),
@@ -1143,7 +1152,7 @@ def cmd_move(args):
 
     def config_lines():
         return [
-            f"config    {m['section_from']}.repos {m['path_from']} -> {m['section_to']}.repos {m['path_to']}"
+            f"config    {m['path_from']} -> {m['path_to']}"
             for m in config_moves
         ]
 
@@ -1248,48 +1257,44 @@ def cmd_pull(args):
     pulled = 0
     errors = 0
 
-    for section in sections:
-        if section in skip_dirs:
+    for section, repo in configured_repos(config):
+        if section in skip_dirs or (section_filter and section != section_filter):
             continue
-        if section_filter and section != section_filter:
+        rel_path = repo["path"]
+        full_path = workspace_root / rel_path
+        if not full_path.exists():
             continue
-        repos = config.get(section, {}).get("repos", [])
-        for repo in repos:
-            rel_path = repo["path"]
-            full_path = workspace_root / rel_path
-            if not full_path.exists():
-                continue
-            if not (full_path / ".git").exists():
-                continue
+        if not (full_path / ".git").exists():
+            continue
 
-            say(f"  Pulling {rel_path}...")
+        say(f"  Pulling {rel_path}...")
+        result = subprocess.run(
+            ["git", "-C", str(full_path), "pull"],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            say(f"    Error: {result.stderr.strip()}")
+            errors += 1
+        else:
+            output = result.stdout.strip()
+            if output == "Already up to date.":
+                say(f"    Up to date.")
+            else:
+                say(f"    Updated.")
+            pulled += 1
+
+        if section == "external-code" and external_mode(repo) == "contrib" and repo.get("upstream"):
             result = subprocess.run(
-                ["git", "-C", str(full_path), "pull"],
+                ["git", "-C", str(full_path), "fetch", "upstream"],
                 capture_output=True,
                 text=True,
             )
             if result.returncode != 0:
-                say(f"    Error: {result.stderr.strip()}")
+                say(f"    Error fetching upstream: {result.stderr.strip()}")
                 errors += 1
             else:
-                output = result.stdout.strip()
-                if output == "Already up to date.":
-                    say(f"    Up to date.")
-                else:
-                    say(f"    Updated.")
-                pulled += 1
-
-            if section == "external-code" and external_mode(repo) == "contrib" and repo.get("upstream"):
-                result = subprocess.run(
-                    ["git", "-C", str(full_path), "fetch", "upstream"],
-                    capture_output=True,
-                    text=True,
-                )
-                if result.returncode != 0:
-                    say(f"    Error fetching upstream: {result.stderr.strip()}")
-                    errors += 1
-                else:
-                    say(f"    Fetched upstream.")
+                say(f"    Fetched upstream.")
 
     say()
     say(f"Pulled {count(pulled, 'repo')}" + (f", {errors} failed." if errors else "."))
@@ -1310,7 +1315,7 @@ def cmd_validate(args):
 
     # Check required config fields
     if not get_machine_name(config):
-        errors.append("Machine name not set (use .env, WORKSPACE_MACHINE env var, or 'machine' in config.json)")
+        errors.append(f"Machine name not set (set \"machine\" in {LOCAL_CONFIG_FILE}, or $WORKSPACE_MACHINE)")
     if not config.get("workspace_root"):
         warnings.append("Config missing 'workspace_root' — using default ~/Workspace")
 
@@ -1335,17 +1340,13 @@ def cmd_validate(args):
     # Check repos, and whether missing ones were moved or their remotes changed (ADR-0014)
     moved, remote_changed = find_drift(config, workspace_root, machine_config, skip_dirs)
     moved_from = {config_path for config_path, _, _ in moved}
-    for section in REPO_SECTIONS:
-        if section in skip_dirs:
+    for section, repo in configured_repos(config):
+        rel_path = repo["path"]
+        if not machine_gets_repo(machine_config, skip_dirs, section, rel_path):
             continue
-        repos = config.get(section, {}).get("repos", [])
-        for repo in repos:
-            rel_path = repo["path"]
-            if not machine_gets_repo(machine_config, skip_dirs, section, rel_path):
-                continue
-            full_path = workspace_root / rel_path
-            if not full_path.exists() and rel_path not in moved_from:
-                errors.append(f"Missing repo: {rel_path}")
+        full_path = workspace_root / rel_path
+        if not full_path.exists() and rel_path not in moved_from:
+            errors.append(f"Missing repo: {rel_path}")
     for config_path, disk_path, _ in moved:
         errors.append(f"Missing repo: {config_path} (a clone of its URL is at {disk_path})")
     for path, url, origin in remote_changed:
@@ -1358,9 +1359,10 @@ def cmd_validate(args):
 
     # Check symlinks point to correct targets
     dotfiles_link = workspace_root / "dotfiles"
-    dotfiles_target_str = config.get("dotfiles", "~/.local/share/chezmoi")
-    dotfiles_target = Path(dotfiles_target_str).expanduser()
-    if dotfiles_link.is_symlink():
+    dotfiles_target = Path(config["dotfiles"]).expanduser() if config.get("dotfiles") else None
+    if dotfiles_target is None:
+        pass
+    elif dotfiles_link.is_symlink():
         actual = Path(os.readlink(str(dotfiles_link)))
         if actual != dotfiles_target:
             warnings.append(f"Stale symlink: dotfiles -> {actual} (config says {dotfiles_target})")
@@ -1424,6 +1426,7 @@ def cmd_status(args):
         entry = {
             "section": section,
             "path": repo["path"],
+            "url": repo["url"],
             "status": "ok" if (workspace_root / repo["path"]).exists() else "missing",
         }
         if section == "external-code":
@@ -1520,7 +1523,7 @@ NOTES
   for contrib, an upstream remote that can't be pushed to. Repos already
   cloned are brought in line, changing only what differs.
   Writes external-code/CLAUDE.md, a guard for AI agents, unless one exists.
-  Studio repos are never cloned; studio/ only gets its category directories.
+  Creates the folders listed in layout, such as studio/productions.
   Cloning needs a network.
 
 EXIT CODES
@@ -1560,8 +1563,9 @@ EXAMPLES
 
 NOTES
   Config lives in ~/.config/workspace-manager, or under $XDG_CONFIG_HOME if set.
-  The machine name comes from .env in that directory, then $WORKSPACE_MACHINE,
-  then "machine" in config.json.
+  config.json is shared by every machine. config.local.json belongs to this
+  machine, holds its name as "machine", and is kept out of a config repo.
+  $WORKSPACE_MACHINE overrides the name.
   clone and download refuse if a config is already there; init leaves it alone.
   clone and download need a network.
   Without --path, add uses the path of a matching clone already in the

@@ -67,3 +67,7 @@ unrelated cases.
 | [ADR-0011 Make scratch/ a default top-level folder for throwaway work](ADR-0011-scratch.md) | draft |
 | [ADR-0012 Move folders only through workspace move, which detects, refuses and logs](ADR-0012-workspace-move.md) | draft |
 | [ADR-0013 Orgs come from repo paths, and machines choose them with skip_orgs and only_orgs](ADR-0013-machine-orgs.md) | draft |
+| [ADR-0014 Detect repos that moved or changed remote, and leave mirroring to the hosts](ADR-0014-drift-checks.md) | draft |
+| [ADR-0015 List every repo in one repos list, with its section taken from its path](ADR-0015-one-repos-list.md) | draft |
+| [ADR-0016 config.json is shared by every machine, and config.local.json belongs to one](ADR-0016-config-local.md) | draft |
+| [ADR-0017 List the folders init creates as one layout, anywhere in the workspace](ADR-0017-layout.md) | draft |

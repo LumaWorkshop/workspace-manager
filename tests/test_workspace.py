@@ -9,7 +9,7 @@ SAFETY ARCHITECTURE:
   2. subprocess.run is replaced with a MagicMock — no test can ever run
      real shell commands (git clone, etc.) unless it explicitly patches
      subprocess.run with its own mock
-  3. CONFIG_DIR, CONFIG_FILE, and ENV_FILE are redirected to an empty temp
+  3. CONFIG_DIR, CONFIG_FILE, and LOCAL_CONFIG_FILE are redirected to an empty temp
      directory, so no test can read or write the user's real config
      (~/.config/workspace-manager). Tests that need config patch these themselves.
   4. os.rename refuses to move anything from the real workspace, and the
@@ -97,9 +97,11 @@ def setUpModule():
         patch.object(subprocess, "run", side_effect=safe_subprocess_run),
         patch.object(ws, "CONFIG_DIR", guard_config),
         patch.object(ws, "CONFIG_FILE", guard_config / "config.json"),
-        patch.object(ws, "ENV_FILE", guard_config / ".env"),
+        patch.object(ws, "LOCAL_CONFIG_FILE", guard_config / "config.local.json"),
         patch.object(ws, "MOVE_LOG", Path(_guard_config_dir.name) / "state" / "moves.jsonl"),
         patch.object(os, "rename", side_effect=safe_os_rename),
+        # make_config's machine; never the real one from the caller's environment
+        patch.dict(os.environ, {"WORKSPACE_MACHINE": "test-machine"}),
     ])
     for p in _global_patches:
         p.start()
@@ -121,46 +123,23 @@ def config_args(action, target=None, path=None, mode=None, upstream=None):
 def make_config(tmpdir, **overrides):
     """Create a minimal config dict pointing at a temp workspace root."""
     config = {
-        "machine": "test-machine",
         "workspace_root": str(tmpdir),
-        "code": {
-            "repos": [
-                {
-                    "url": "git@github.com:test/project-a.git",
-                    "path": "code/personal/project-a",
-                },
-                {
-                    "url": "git@github.com:test/org-1-app.git",
-                    "path": "code/org-1/org-1-app",
-                },
-            ],
-        },
-        "notebooks": {
-            "repos": [
-                {
-                    "url": "git@github.com:test/tax-prep.git",
-                    "path": "notebooks/tax-prep",
-                }
-            ]
-        },
-        "studio": {
-            "categories": ["productions", "music"],
-        },
-        "knowledge": {
-            "repos": [
-                {
-                    "url": "git@github.com:test/second-brain.git",
-                    "path": "knowledge/second-brain",
-                }
-            ]
-        },
-        "toolkits": {"repos": []},
-        "machines": {
-            "test-machine": overrides.get("machine_config", {}),
-        },
+        "repos": [
+            {"url": "git@github.com:test/project-a.git", "path": "code/personal/project-a"},
+            {"url": "git@github.com:test/org-1-app.git", "path": "code/org-1/org-1-app"},
+            {"url": "git@github.com:test/tax-prep.git", "path": "notebooks/tax-prep"},
+            {"url": "git@github.com:test/second-brain.git", "path": "knowledge/second-brain"},
+        ],
+        "layout": ["studio/productions", "studio/music"],
+        "machines": {"test-machine": overrides.get("machine_config", {})},
     }
     config.update({k: v for k, v in overrides.items() if k != "machine_config"})
     return config
+
+
+def repos_in(config, section):
+    """The configured repos in one section."""
+    return [r for r in config["repos"] if r["path"].split("/")[0] == section]
 
 
 def setup_config(tmpdir, config):
@@ -187,6 +166,7 @@ def patch_for_init(tmpdir, config):
             self.patches = [
                 patch.object(ws, "CONFIG_DIR", config_dir),
                 patch.object(ws, "CONFIG_FILE", config_file),
+                patch.dict(os.environ, {"WORKSPACE_MACHINE": "test-machine"}),
             ]
             for p in self.patches:
                 p.__enter__()
@@ -229,7 +209,7 @@ class TestSafety(SafeTestCase):
 
     def test_config_paths_redirected_away_from_real_config(self):
         """Module config paths should never point at the user's real config during tests."""
-        for path in (ws.CONFIG_DIR, ws.CONFIG_FILE, ws.ENV_FILE):
+        for path in (ws.CONFIG_DIR, ws.CONFIG_FILE, ws.LOCAL_CONFIG_FILE):
             self.assertFalse(
                 str(path).startswith(str(REAL_CONFIG_DIR)),
                 f"{path} points at the real config dir",
@@ -284,11 +264,9 @@ class TestGetWorkspaceRoot(SafeTestCase):
 
 class TestGetMachineConfig(SafeTestCase):
     def test_returns_machine_config(self):
-        config = {
-            "machine": "my-machine",
-            "machines": {"my-machine": {"skip": ["studio"]}},
-        }
-        result = ws.get_machine_config(config)
+        config = {"machines": {"my-machine": {"skip": ["studio"]}}}
+        with patch.dict(os.environ, {"WORKSPACE_MACHINE": "my-machine"}):
+            result = ws.get_machine_config(config)
         self.assertEqual(result, {"skip": ["studio"]})
 
     def test_returns_empty_when_no_machine(self):
@@ -297,8 +275,9 @@ class TestGetMachineConfig(SafeTestCase):
         self.assertEqual(result, {})
 
     def test_returns_empty_when_machine_not_in_list(self):
-        config = {"machine": "unknown", "machines": {}}
-        result = ws.get_machine_config(config)
+        config = {"machines": {}}
+        with patch.dict(os.environ, {"WORKSPACE_MACHINE": "unknown"}):
+            result = ws.get_machine_config(config)
         self.assertEqual(result, {})
 
 
@@ -332,7 +311,7 @@ class TestInitCreatesDirectories(SafeTestCase):
             self.assertTrue((workspace_root / "code" / "personal").exists())
             self.assertTrue((workspace_root / "code" / "org-1").exists())
 
-    def test_creates_studio_categories(self):
+    def test_creates_layout_folders(self):
         with TemporaryDirectory() as tmpdir:
             config = make_config(tmpdir)
             workspace_root = Path(tmpdir)
@@ -679,7 +658,7 @@ class TestPull(SafeTestCase):
             workspace_root = Path(tmpdir)
 
             # Create repo dirs with .git inside
-            for repo in config["code"]["repos"] + config["notebooks"]["repos"] + config["knowledge"]["repos"]:
+            for repo in config["repos"]:
                 repo_path = workspace_root / repo["path"]
                 repo_path.mkdir(parents=True, exist_ok=True)
                 (repo_path / ".git").mkdir()
@@ -703,7 +682,7 @@ class TestPull(SafeTestCase):
             config = make_config(tmpdir)
             workspace_root = Path(tmpdir)
 
-            for repo in config["code"]["repos"]:
+            for repo in repos_in(config, "code"):
                 repo_path = workspace_root / repo["path"]
                 repo_path.mkdir(parents=True, exist_ok=True)
                 (repo_path / ".git").mkdir()
@@ -728,7 +707,7 @@ class TestPull(SafeTestCase):
             workspace_root = Path(tmpdir)
 
             # Create all repo dirs with .git
-            all_repos = config["code"]["repos"] + config["notebooks"]["repos"] + config["knowledge"]["repos"]
+            all_repos = config["repos"]
             for repo in all_repos:
                 repo_path = workspace_root / repo["path"]
                 repo_path.mkdir(parents=True, exist_ok=True)
@@ -790,7 +769,7 @@ class TestValidate(SafeTestCase):
         for d in ws.TOP_LEVEL_DIRS:
             (workspace_root / d).mkdir(exist_ok=True)
         (workspace_root / "external-code" / "CLAUDE.md").write_text(ws.EXTERNAL_GUARD)
-        for repo in (config["code"]["repos"] + config["notebooks"]["repos"] + config["knowledge"]["repos"]):
+        for repo in config["repos"]:
             (workspace_root / repo["path"]).mkdir(parents=True, exist_ok=True)
         # Create dotfiles symlink pointing to a real target
         dotfiles_target = workspace_root / "fake-dotfiles"
@@ -897,9 +876,7 @@ class TestErrorHandling(SafeTestCase):
         with TemporaryDirectory() as tmpdir:
             config_file = Path(tmpdir) / "config" / "config.json"
             config_file.parent.mkdir()
-            config_file.write_text(json.dumps({
-                "code": {"repos": [{"path": "code/org-1/project"}]}
-            }))
+            config_file.write_text(json.dumps({"repos": [{"path": "code/org-1/project"}]}))
 
             f = io.StringIO()
             with patch.object(ws, "CONFIG_FILE", config_file), \
@@ -908,7 +885,7 @@ class TestErrorHandling(SafeTestCase):
                 ws.load_config()
 
             self.assertEqual(ctx.exception.code, ws.EXIT_CANNOT_RUN)
-            self.assertIn("without a url or path", f.getvalue())
+            self.assertIn("has no url or path", f.getvalue())
 
     def test_workspace_root_must_be_absolute(self):
         config = {"workspace_root": "relative/path"}
@@ -1123,7 +1100,7 @@ class TestMessages(SafeTestCase):
             ("config show, no config", ["config", "show"], None, False, ws.EXIT_CANNOT_RUN),
             ("config edit, no config", ["config", "edit"], None, False, ws.EXIT_CANNOT_RUN),
             ("invalid JSON", ["status"], "{bad", False, ws.EXIT_CANNOT_RUN),
-            ("repo without url", ["status"], {"code": {"repos": [{"path": "code/x/y"}]}}, False, ws.EXIT_CANNOT_RUN),
+            ("repo without url", ["status"], {"repos": [{"path": "code/x/y"}]}, False, ws.EXIT_CANNOT_RUN),
             ("relative workspace_root", ["status"], {"workspace_root": "relative"}, False, ws.EXIT_CANNOT_RUN),
             ("unknown section", ["pull", "nope"], valid, False, ws.EXIT_CANNOT_RUN),
             ("unknown command", ["bogus"], None, False, ws.EXIT_CANNOT_RUN),
@@ -1135,10 +1112,16 @@ class TestMessages(SafeTestCase):
             ("toolkits repos", ["status"],
              {"toolkits": {"repos": [{"url": "u", "path": "toolkits/t"}]}}, False, ws.EXIT_CANNOT_RUN),
             ("unknown external mode", ["status"],
-             {"external-code": {"repos": [{"url": "u", "path": "external-code/x", "mode": "fork"}]}},
+             {"repos": [{"url": "u", "path": "external-code/x", "mode": "fork"}]},
              False, ws.EXIT_CANNOT_RUN),
-            ("external repo outside external-code/", ["status"],
-             {"external-code": {"repos": [{"url": "u", "path": "code/x"}]}}, False, ws.EXIT_CANNOT_RUN),
+            ("code repo without an org", ["status"],
+             {"repos": [{"url": "u", "path": "code/x"}]}, False, ws.EXIT_CANNOT_RUN),
+            ("repo outside the repo sections", ["status"],
+             {"repos": [{"url": "u", "path": "studio/x"}]}, False, ws.EXIT_CANNOT_RUN),
+            ("layout folder outside the workspace", ["status"],
+             {"layout": ["../elsewhere"]}, False, ws.EXIT_CANNOT_RUN),
+            ("mode on a repo outside external-code/", ["status"],
+             {"repos": [{"url": "u", "path": "code/p/x", "mode": "read"}]}, False, ws.EXIT_CANNOT_RUN),
             ("add without url", ["config", "add"], valid, False, ws.EXIT_CANNOT_RUN),
             ("add needs a path", ["config", "add", "git@x:you/app.git"], valid, False, ws.EXIT_CANNOT_RUN),
             ("add outside the repo sections", ["config", "add", "u", "--path", "tmp/app"], valid, False,
@@ -1155,13 +1138,13 @@ class TestMessages(SafeTestCase):
             ("add flag on another action", ["config", "show", "--mode", "read"], valid, False,
              ws.EXIT_CANNOT_RUN),
             ("path taken by another repo", ["config", "add", "u2", "--path", "code/p/app"],
-             dict(valid, code={"repos": [{"url": "u", "path": "code/p/app"}]}), False, ws.EXIT_FAILED),
+             dict(valid, repos=[{"url": "u", "path": "code/p/app"}]), False, ws.EXIT_FAILED),
             ("repo already at another path", ["config", "add", "u", "--path", "code/p/other"],
-             dict(valid, code={"repos": [{"url": "u", "path": "code/p/app"}]}), False, ws.EXIT_FAILED),
+             dict(valid, repos=[{"url": "u", "path": "code/p/app"}]), False, ws.EXIT_FAILED),
             ("remove without path", ["config", "remove"], valid, False, ws.EXIT_CANNOT_RUN),
             ("scan, no config", ["scan"], None, False, ws.EXIT_CANNOT_RUN),
             ("machine names an org no repo uses", ["status"],
-             dict(valid, code={"repos": [{"url": "u", "path": "code/p/app"}]},
+             dict(valid, repos=[{"url": "u", "path": "code/p/app"}],
                   machines={"m": {"skip_orgs": ["typo"]}}), False, ws.EXIT_CANNOT_RUN),
         ]
         for label, argv, config, dir_exists, expected in cases:
@@ -1218,7 +1201,7 @@ class TestExternalCode(SafeTestCase):
 
     def external_config(self, tmpdir, *repos):
         config = make_config(tmpdir)
-        config["external-code"] = {"repos": list(repos)}
+        config["repos"] = config["repos"] + list(repos)
         return config
 
     def git_calls(self, mock_run, *words):
@@ -1363,7 +1346,7 @@ class TestExampleConfig(SafeTestCase):
             with patch.object(ws, "CONFIG_FILE", config_file), redirect_stderr(io.StringIO()):
                 config = ws.load_config()
             self.assertNotIn("toolkits", config)
-            modes = {r.get("mode") for r in config["external-code"]["repos"]}
+            modes = {r.get("mode") for r in repos_in(config, "external-code")}
             self.assertEqual(modes, set(ws.EXTERNAL_MODES))
 
 
@@ -1385,10 +1368,10 @@ class ConfigFileTestCase(SafeTestCase):
         self.config_dir = self.root / "config"
         self.config_dir.mkdir()
         self.config_file = self.config_dir / "config.json"
-        self.write({"machine": "m", "workspace_root": str(self.root),
-                    "code": {"repos": []}})
+        self.write({"workspace_root": str(self.root), "repos": []})
         self.patches = [patch.object(ws, "CONFIG_DIR", self.config_dir),
-                        patch.object(ws, "CONFIG_FILE", self.config_file)]
+                        patch.object(ws, "CONFIG_FILE", self.config_file),
+                        patch.dict(os.environ, {"WORKSPACE_MACHINE": "m"})]
         for p in self.patches:
             p.start()
 
@@ -1419,44 +1402,62 @@ class ConfigFileTestCase(SafeTestCase):
         return code, out.getvalue(), err.getvalue()
 
 
+class TestDotfiles(ConfigFileTestCase):
+    """The dotfiles link is managed only when config sets dotfiles."""
+
+    def test_without_dotfiles_there_is_no_link_and_nothing_to_report(self):
+        self.write({"workspace_root": str(self.root)})
+        _, out, _ = self.run_cli(["validate", "--json"])
+        report = json.loads(out)
+        self.assertFalse(any("dotfiles" in m for m in report["errors"] + report["warnings"]), report)
+        with redirect_stderr(io.StringIO()):
+            ws.cmd_init(MagicMock(dry_run=False))
+        self.assertFalse((self.root / "dotfiles").is_symlink())
+
+    def test_with_dotfiles_a_missing_link_is_an_error(self):
+        self.write({"workspace_root": str(self.root), "dotfiles": str(self.root / "dots")})
+        _, out, _ = self.run_cli(["validate", "--json"])
+        self.assertIn("Missing dotfiles symlink", json.loads(out)["errors"])
+
+
 class TestConfigAdd(ConfigFileTestCase):
     def test_adds_a_code_repo_at_the_given_path(self):
         code, out, err = self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
         self.assertEqual(code, 0)
         self.assertEqual(out, "")
-        self.assertEqual(self.read()["code"]["repos"], [{"url": "git@x:you/app.git", "path": "code/personal/app"}])
+        self.assertEqual(repos_in(self.read(), "code"), [{"url": "git@x:you/app.git", "path": "code/personal/app"}])
         self.assertTrue(err.startswith("Repo in config\n  added "), err)
         self.assertIn("workspace init", err)
 
     def test_a_new_org_needs_only_the_repo(self):
         code, _, _ = self.run_cli(["config", "add", "git@x:org/app.git", "--path", "code/org-9/app"])
         self.assertEqual(code, 0)
-        self.assertNotIn("orgs", self.read()["code"])
+        self.assertNotIn("code", self.read())
         self.assertEqual(ws.config_orgs(self.read()), ["org-9"])
 
     def test_mode_puts_it_in_external_code(self):
         code, _, _ = self.run_cli(["config", "add", "https://x/them/lib.git", "--mode", "read"])
         self.assertEqual(code, 0)
-        self.assertEqual(self.read()["external-code"]["repos"],
+        self.assertEqual(repos_in(self.read(), "external-code"),
                          [{"url": "https://x/them/lib.git", "path": "external-code/lib", "mode": "read"}])
 
     def test_contrib_with_upstream(self):
         self.run_cli(["config", "add", "git@x:you/tool.git", "--path", "external-code/tool-fork",
                       "--mode", "contrib", "--upstream", "https://x/them/tool.git"])
-        self.assertEqual(self.read()["external-code"]["repos"], [{
+        self.assertEqual(repos_in(self.read(), "external-code"), [{
             "url": "git@x:you/tool.git", "upstream": "https://x/them/tool.git",
             "path": "external-code/tool-fork", "mode": "contrib"}])
 
     def test_external_path_without_mode_defaults_to_read(self):
         self.run_cli(["config", "add", "https://x/them/lib.git", "--path", "external-code/lib"])
-        self.assertEqual(self.read()["external-code"]["repos"][0]["mode"], "read")
+        self.assertEqual(repos_in(self.read(), "external-code")[0]["mode"], "read")
 
     def test_infers_the_path_of_a_clone_already_on_disk(self):
         self.clone_on_disk("code/personal/app")
         path = str(self.root / "code/personal/app")
         code, _, err = self.run_cli(["config", "add", "git@x:you/app.git"], remotes={path: "git@x:you/app.git"})
         self.assertEqual(code, 0)
-        self.assertEqual(self.read()["code"]["repos"], [{"url": "git@x:you/app.git", "path": "code/personal/app"}])
+        self.assertEqual(repos_in(self.read(), "code"), [{"url": "git@x:you/app.git", "path": "code/personal/app"}])
         self.assertIn("workspace status", err)
 
     def test_already_present_is_a_report_and_changes_nothing(self):
@@ -1468,13 +1469,12 @@ class TestConfigAdd(ConfigFileTestCase):
         self.assertEqual(self.config_file.read_bytes(), before)
 
     def test_keeps_every_other_key_and_its_order(self):
-        config = {"machine": "m", "workspace_root": str(self.root), "dotfiles": "~/d",
-                  "code": {"repos": []}, "machines": {"m": {"skip": ["studio"]}}}
+        config = {"workspace_root": str(self.root), "dotfiles": "~/d", "repos": [], "machines": {"m": {"skip": ["studio"]}}}
         self.write(config)
         self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
         after = self.read()
         self.assertEqual(list(after), list(config))
-        after["code"]["repos"] = []
+        after["repos"] = []
         self.assertEqual(after, config)
 
     def test_writes_through_a_symlinked_config(self):
@@ -1486,7 +1486,7 @@ class TestConfigAdd(ConfigFileTestCase):
         self.config_file.symlink_to(Path("available") / "laptop.json")
         self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
         self.assertTrue(self.config_file.is_symlink())
-        self.assertEqual(len(json.loads(target.read_text())["code"]["repos"]), 1)
+        self.assertEqual(len(json.loads(target.read_text())["repos"]), 1)
         self.assertEqual(sorted(p.name for p in self.config_dir.iterdir()), ["available", "config.json"])
 
     def test_refused_change_leaves_the_file_alone(self):
@@ -1510,7 +1510,7 @@ class TestConfigRemove(ConfigFileTestCase):
     def test_removes_the_entry(self):
         code, _, err = self.run_cli(["config", "remove", "code/personal/app"])
         self.assertEqual(code, 0)
-        self.assertEqual(self.read()["code"]["repos"], [])
+        self.assertEqual(repos_in(self.read(), "code"), [])
         self.assertTrue(err.startswith("Repo not in config\n  removed "), err)
 
     def test_keeps_the_clone_on_disk_and_says_so(self):
@@ -1530,8 +1530,7 @@ class TestConfigRemove(ConfigFileTestCase):
 class TestScan(ConfigFileTestCase):
     def setUp(self):
         super().setUp()
-        self.write({"machine": "m", "workspace_root": str(self.root),
-                    "code": {"repos": [{"url": "u", "path": "code/personal/known"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": "code/personal/known"}]})
         for path in ["code/personal/known", "code/personal/new", "external-code/lib",
                      "notebooks/no-remote",
                      # a repo inside a repo, shallow enough that only stopping at the outer repo hides it
@@ -1568,13 +1567,13 @@ class TestScan(ConfigFileTestCase):
         self.assertNotIn("Add one with", err)
 
     def test_skipped_sections_are_not_scanned(self):
-        self.write({"machine": "m", "workspace_root": str(self.root),
+        self.write({"workspace_root": str(self.root),
                     "machines": {"m": {"skip": ["code", "notebooks"]}}})
         _, out, _ = self.run_cli(["scan", "--json"], self.remotes)
         self.assertEqual([r["path"] for r in json.loads(out)["repos"]], ["external-code/lib"])
 
     def test_nothing_found_is_a_report(self):
-        self.write({"machine": "m", "workspace_root": str(self.root / "empty")})
+        self.write({"workspace_root": str(self.root / "empty")})
         code, out, err = self.run_cli(["scan"])
         self.assertEqual(code, 0)
         self.assertEqual(out, "")
@@ -1583,9 +1582,7 @@ class TestScan(ConfigFileTestCase):
 
 class TestJsonOutput(ConfigFileTestCase):
     def test_status_json(self):
-        self.write({"machine": "m", "workspace_root": str(self.root),
-                    "code": {"repos": [{"url": "u", "path": "code/personal/app"}]},
-                    "external-code": {"repos": [{"url": "v", "path": "external-code/lib", "mode": "use"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": "code/personal/app"}, {"url": "v", "path": "external-code/lib", "mode": "use"}]})
         self.clone_on_disk("external-code/lib")
         code, out, err = self.run_cli(["status", "--json"])
         self.assertEqual((code, err), (0, ""))
@@ -1594,8 +1591,8 @@ class TestJsonOutput(ConfigFileTestCase):
         self.assertEqual(data["machine"], "m")
         self.assertIsNone(data["config_repo"])
         self.assertEqual(data["repos"], [
-            {"section": "code", "path": "code/personal/app", "status": "missing"},
-            {"section": "external-code", "path": "external-code/lib", "status": "ok", "mode": "use"},
+            {"section": "code", "path": "code/personal/app", "url": "u", "status": "missing"},
+            {"section": "external-code", "path": "external-code/lib", "url": "v", "status": "ok", "mode": "use"},
         ])
         self.assertIn({"name": "external-code", "status": "ok"}, data["directories"])
 
@@ -1609,18 +1606,37 @@ class TestJsonOutput(ConfigFileTestCase):
         self.assertEqual(json.loads(out)["config_repo"], str(self.config_dir.resolve()))
 
     def test_status_json_machine_is_null_when_empty(self):
-        env = self.root / ".env"
-        env.write_text("WORKSPACE_MACHINE=\n")
-        self.write({"machine": "", "workspace_root": str(self.root)})
-        with patch.object(ws, "ENV_FILE", env):
+        local = self.root / "config.local.json"
+        local.write_text('{"machine": ""}')
+        with patch.object(ws, "LOCAL_CONFIG_FILE", local), patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}):
             _, out, _ = self.run_cli(["status", "--json"])
         self.assertIsNone(json.loads(out)["machine"])
 
+    def test_machine_name_comes_from_config_local_json(self):
+        local = self.root / "config.local.json"
+        local.write_text('{"machine": "macbook-work"}')
+        with patch.object(ws, "LOCAL_CONFIG_FILE", local), patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}):
+            self.assertEqual(ws.get_machine_name({"machine": "ignored"}), "macbook-work")
+            with patch.dict(os.environ, {"WORKSPACE_MACHINE": "override"}):
+                self.assertEqual(ws.get_machine_name({}), "override")
+
+    def test_machine_in_the_shared_config_is_never_used(self):
+        local = self.root / "config.local.json"
+        with patch.object(ws, "LOCAL_CONFIG_FILE", local), patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}):
+            self.assertIsNone(ws.get_machine_name({"machine": "shared"}))
+            local.write_text('{"machine": ""}')
+            self.assertIsNone(ws.get_machine_name({"machine": "shared"}))
+
+    def test_bad_config_local_json_is_refused(self):
+        local = self.root / "config.local.json"
+        local.write_text("{bad")
+        with patch.object(ws, "LOCAL_CONFIG_FILE", local), patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}):
+            code, out, err = self.run_cli(["status"])
+        self.assertEqual((code, out), (ws.EXIT_CANNOT_RUN, ""))
+        self.assertTrue(err.startswith("config.local.json isn't valid JSON\n"), err)
+
     def test_status_json_leaves_out_orgs_this_machine_skips(self):
-        self.write({"machine": "m", "workspace_root": str(self.root),
-                    "code": {"repos": [{"url": "u", "path": "code/personal/app"},
-                                       {"url": "v", "path": "code/org-1/tool"}]},
-                    "machines": {"m": {"only_orgs": ["org-1"]}}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": "code/personal/app"}, {"url": "v", "path": "code/org-1/tool"}], "machines": {"m": {"only_orgs": ["org-1"]}}})
         _, out, _ = self.run_cli(["status", "--json"])
         self.assertEqual([r["path"] for r in json.loads(out)["repos"]], ["code/org-1/tool"])
 
@@ -1638,11 +1654,7 @@ class TestMachineOrgs(ConfigFileTestCase):
     """skip_orgs and only_orgs choose which code/ orgs a machine gets (ADR-0013)."""
 
     def config(self, **machine):
-        return {"machine": "m", "workspace_root": str(self.root),
-                "code": {"repos": [{"url": "a", "path": "code/personal/a"},
-                                   {"url": "b", "path": "code/org-1/b"},
-                                   {"url": "c", "path": "code/org-2/c"}]},
-                "machines": {"m": machine}}
+        return {"workspace_root": str(self.root), "repos": [{"url": "a", "path": "code/personal/a"}, {"url": "b", "path": "code/org-1/b"}, {"url": "c", "path": "code/org-2/c"}], "machines": {"m": machine}}
 
     def test_orgs_come_from_repo_paths(self):
         self.assertEqual(ws.config_orgs(self.config()), ["personal", "org-1", "org-2"])
@@ -1687,8 +1699,7 @@ class TestDrift(ConfigFileTestCase):
 
     def setUp(self):
         super().setUp()
-        self.write({"machine": "m", "workspace_root": str(self.root),
-                    "code": {"repos": [{"url": "git@x:org-1/app.git", "path": "code/org-1/app"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "git@x:org-1/app.git", "path": "code/org-1/app"}]})
 
     def assert_commands_parse(self, err):
         parser, _ = ws.build_parser()
@@ -1891,9 +1902,9 @@ class TestMove(ConfigFileTestCase):
         self.assertTrue(err.startswith("Moved\n"), err)
         self.assertIn("workspace move notebooks/b notebooks/a", err)
         [entry] = self.log()
-        self.assertEqual((entry["from"], entry["to"], entry["forced"], entry["dry_run"]),
+        self.assertEqual((entry["path_from"], entry["path_to"], entry["forced"], entry["dry_run"]),
                          ("notebooks/a", "notebooks/b", False, False))
-        self.assertEqual(entry["from_abs"], str(self.root / "notebooks/a"))
+        self.assertEqual(entry["path_from_abs"], str(self.root / "notebooks/a"))
 
     def test_creates_the_destination_parent(self):
         self.make("scratch/a")
@@ -2004,8 +2015,7 @@ class TestMove(ConfigFileTestCase):
         self.assertIn("--force", err)
 
     def test_moves_a_configured_repo_between_sections(self):
-        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"repos": [
-            {"url": "https://x/them/lib.git", "path": "code/third-party/lib"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "https://x/them/lib.git", "path": "code/third-party/lib"}]})
         lib = self.make("code/third-party/lib")
         (lib / ".git").mkdir()
         git = FakeGit({str(self.root / "external-code/lib"): {"origin": {"fetch": "https://x/them/lib.git", "push": None}}})
@@ -2013,16 +2023,15 @@ class TestMove(ConfigFileTestCase):
         with patch("subprocess.run", side_effect=git), redirect_stdout(out), redirect_stderr(err):
             ws.main(["move", "code/third-party/lib", "external-code/lib"])
         config = self.read()
-        self.assertEqual(config["code"]["repos"], [])
-        self.assertEqual(config["external-code"]["repos"],
+        self.assertEqual(repos_in(config, "code"), [])
+        self.assertEqual(repos_in(config, "external-code"),
                          [{"url": "https://x/them/lib.git", "path": "external-code/lib", "mode": "read"}])
         self.assertEqual(git.remotes[str(self.root / "external-code/lib")]["origin"]["push"], ws.PUSH_DISABLED)
         self.assertEqual(self.log()[0]["config"], [{"path_from": "code/third-party/lib", "path_to": "external-code/lib",
                                                     "section_from": "code", "section_to": "external-code"}])
 
     def test_moving_out_of_external_code_restores_push(self):
-        self.write({"machine": "m", "workspace_root": str(self.root), "external-code": {"repos": [
-            {"url": "u", "path": "external-code/lib", "mode": "read"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": "external-code/lib", "mode": "read"}]})
         self.make("external-code/lib")
         path = str(self.root / "code/personal/lib")
         git = FakeGit({path: {"origin": {"fetch": "u", "push": ws.PUSH_DISABLED}}})
@@ -2037,25 +2046,21 @@ class TestMove(ConfigFileTestCase):
         self.assertIn("  workspace move code/personal/b code/personal/app --force\n", err)
 
     def test_moving_out_of_external_code_drops_mode_and_upstream(self):
-        self.write({"machine": "m", "workspace_root": str(self.root), "external-code": {"repos": [
-            {"url": "u", "upstream": "t", "path": "external-code/lib", "mode": "contrib"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "upstream": "t", "path": "external-code/lib", "mode": "contrib"}]})
         self.make("external-code/lib")
         self.assertEqual(self.run_cli(["move", "external-code/lib", "code/personal/lib"])[0], 0)
-        self.assertEqual(self.read()["code"]["repos"], [{"url": "u", "path": "code/personal/lib"}])
+        self.assertEqual(repos_in(self.read(), "code"), [{"url": "u", "path": "code/personal/lib"}])
 
     def test_moves_every_repo_inside_a_folder(self):
-        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"repos": [
-            {"url": "u1", "path": "code/old/a"}, {"url": "u2", "path": "code/old/b"},
-            {"url": "u3", "path": "code/older/c"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u1", "path": "code/old/a"}, {"url": "u2", "path": "code/old/b"}, {"url": "u3", "path": "code/older/c"}]})
         self.make("code/old/a")
         self.make("code/old/b")
         self.assertEqual(self.run_cli(["move", "code/old", "code/new"])[0], 0)
-        paths = [r["path"] for r in self.read()["code"]["repos"]]
+        paths = [r["path"] for r in repos_in(self.read(), "code")]
         self.assertEqual(paths, ["code/new/a", "code/new/b", "code/older/c"])
 
     def test_refuses_before_moving_when_config_cant_follow(self):
-        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"repos": [
-            {"url": "u", "path": "code/personal/app"}]}})
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": "code/personal/app"}]})
         self.make("code/personal/app")
         before = self.config_file.read_bytes()
         code, _, err = self.run_cli(["move", "code/personal/app", "scratch/app", "--force"])
@@ -2069,7 +2074,8 @@ class TestMove(ConfigFileTestCase):
         code, out, err = self.run_cli(["move", "scratch/a", "scratch/b", "--json"])
         self.assertEqual((code, err), (0, ""))
         record = json.loads(out)
-        self.assertEqual(set(record), {"time", "machine", "workspace_root", "from", "to", "from_abs", "to_abs",
+        self.assertEqual(set(record), {"time", "machine", "workspace_root", "path_from", "path_to",
+                                       "path_from_abs", "path_to_abs",
                                        "dry_run", "findings", "forced", "config", "remotes"})
         self.assertEqual(record, self.log()[0])
 

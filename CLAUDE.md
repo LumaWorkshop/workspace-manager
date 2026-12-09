@@ -42,7 +42,7 @@ That command can't know the maintainer's org and repo names, so read the diff as
 - `pyproject.toml` — package metadata; `[project.scripts]` installs the `workspace` command
 - `src/workspace/cli.py` — the CLI (stdlib only)
 - `src/workspace/config.example.json` — example config, shipped inside the package
-- User config is NOT in the repo: it lives in `~/.config/workspace-manager/` (or `$XDG_CONFIG_HOME/workspace-manager/`), holding `config.json` and `.env` (may be a cloned repo)
+- User config is NOT in the repo: it lives in `~/.config/workspace-manager/` (or `$XDG_CONFIG_HOME/workspace-manager/`), holding the shared `config.json` (may be a cloned repo) and this machine's `config.local.json`
 - `tests/test_workspace.py` — unit tests
 - `docs/` — design docs
 
@@ -61,7 +61,7 @@ Run tests: `uv run python -m unittest tests.test_workspace -v`
 Run the CLI from source: `uv run workspace <command>`
 
 Test safety architecture:
-- `setUpModule()` globally patches `shutil.move` and `subprocess.run`, and redirects `CONFIG_DIR`, `CONFIG_FILE`, and `ENV_FILE` to an empty temp dir so tests never touch the real `~/.config/workspace-manager`
+- `setUpModule()` globally patches `shutil.move` and `subprocess.run`, and redirects `CONFIG_DIR`, `CONFIG_FILE`, and `LOCAL_CONFIG_FILE` to an empty temp dir, and sets `$WORKSPACE_MACHINE` to `test-machine`, so tests never touch the real `~/.config/workspace-manager`
 - `safe_shutil_move()` and `safe_os_rename()` block any move from inside `~/Workspace`
 - `MOVE_LOG` is redirected to a temp file, so tests never write the real move log
 - `safe_subprocess_run()` blocks any unpatched shell command
