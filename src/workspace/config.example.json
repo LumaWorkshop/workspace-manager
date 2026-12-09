@@ -1,27 +1,40 @@
 {
-  "machine": "macbook-personal",
   "workspace_root": "~/Workspace",
   "dotfiles": "~/.local/share/chezmoi",
-  "code": {
-    "repos": [
-      {
-        "url": "git@github.com:you/workspace-manager.git",
-        "path": "code/lumaworkshop/workspace-manager"
-      },
-      {
-        "url": "git@github.com:you/some-org-1-project.git",
-        "path": "code/org-1/some-org-1-project"
-      }
-    ]
-  },
-  "notebooks": {
-    "repos": [
-      {
-        "url": "git@github.com:you/market-research.git",
-        "path": "notebooks/market-research"
-      }
-    ]
-  },
+  "repos": [
+    {
+      "url": "git@github.com:you/workspace-manager.git",
+      "path": "code/lumaworkshop/workspace-manager"
+    },
+    {
+      "url": "git@github.com:you/some-org-1-project.git",
+      "path": "code/org-1/some-org-1-project"
+    },
+    {
+      "url": "https://github.com/someone/some-library.git",
+      "path": "external-code/some-library",
+      "mode": "read"
+    },
+    {
+      "url": "git@github.com:you/some-tool.git",
+      "upstream": "https://github.com/someone/some-tool.git",
+      "path": "external-code/some-tool-fork",
+      "mode": "contrib"
+    },
+    {
+      "url": "https://github.com/someone/source-only-server.git",
+      "path": "external-code/source-only-server",
+      "mode": "use"
+    },
+    {
+      "url": "git@github.com:you/market-research.git",
+      "path": "notebooks/market-research"
+    },
+    {
+      "url": "git@github.com:you/second-brain.git",
+      "path": "knowledge/second-brain"
+    }
+  ],
   "studio": {
     "categories": [
       "productions",
@@ -33,42 +46,21 @@
       "video-editor"
     ]
   },
-  "knowledge": {
-    "repos": [
-      {
-        "url": "git@github.com:you/second-brain.git",
-        "path": "knowledge/second-brain"
-      }
-    ]
-  },
-  "external-code": {
-    "repos": [
-      {
-        "url": "https://github.com/someone/some-library.git",
-        "path": "external-code/some-library",
-        "mode": "read"
-      },
-      {
-        "url": "git@github.com:you/some-tool.git",
-        "upstream": "https://github.com/someone/some-tool.git",
-        "path": "external-code/some-tool-fork",
-        "mode": "contrib"
-      },
-      {
-        "url": "https://github.com/someone/source-only-server.git",
-        "path": "external-code/source-only-server",
-        "mode": "use"
-      }
-    ]
-  },
   "machines": {
     "macbook-personal": {
       "skip": [],
-      "skip_orgs": ["org-1"]
+      "skip_orgs": [
+        "org-1"
+      ]
     },
     "macbook-work": {
-      "skip": ["studio", "notebooks"],
-      "only_orgs": ["org-1"]
+      "skip": [
+        "studio",
+        "notebooks"
+      ],
+      "only_orgs": [
+        "org-1"
+      ]
     }
   }
 }
