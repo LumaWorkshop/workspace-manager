@@ -123,7 +123,6 @@ def make_config(tmpdir, **overrides):
         "machine": "test-machine",
         "workspace_root": str(tmpdir),
         "code": {
-            "orgs": ["personal", "org-1"],
             "repos": [
                 {
                     "url": "git@github.com:test/project-a.git",
@@ -361,7 +360,7 @@ class TestInitCreatesDirectories(SafeTestCase):
 
     def test_filters_code_orgs_per_machine(self):
         with TemporaryDirectory() as tmpdir:
-            config = make_config(tmpdir, machine_config={"code_orgs": ["org-1"]})
+            config = make_config(tmpdir, machine_config={"only_orgs": ["org-1"]})
             workspace_root = Path(tmpdir)
             args = MagicMock(dry_run=False, config_repo=None, config_url=None)
 
@@ -370,6 +369,7 @@ class TestInitCreatesDirectories(SafeTestCase):
                 ws.cmd_init(args)
 
             self.assertTrue((workspace_root / "code" / "org-1").exists())
+            self.assertFalse((workspace_root / "code" / "personal").exists())
 
 
 class TestCloneRepos(SafeTestCase):
@@ -430,7 +430,7 @@ class TestCloneRepos(SafeTestCase):
 
             with patch("subprocess.run", mock_run):
                 ws.clone_repos(
-                    config, workspace_root, set(), {"code_orgs": ["org-1"]}, dry_run=False
+                    config, workspace_root, set(), {"only_orgs": ["org-1"]}, dry_run=False
                 )
 
             clone_calls = [
@@ -789,8 +789,6 @@ class TestValidate(SafeTestCase):
         for d in ws.TOP_LEVEL_DIRS:
             (workspace_root / d).mkdir(exist_ok=True)
         (workspace_root / "external-code" / "CLAUDE.md").write_text(ws.EXTERNAL_GUARD)
-        for org in config["code"]["orgs"]:
-            (workspace_root / "code" / org).mkdir(parents=True, exist_ok=True)
         for repo in (config["code"]["repos"] + config["notebooks"]["repos"] + config["knowledge"]["repos"]):
             (workspace_root / repo["path"]).mkdir(parents=True, exist_ok=True)
         # Create dotfiles symlink pointing to a real target
@@ -1161,6 +1159,9 @@ class TestMessages(SafeTestCase):
              dict(valid, code={"repos": [{"url": "u", "path": "code/p/app"}]}), False, ws.EXIT_FAILED),
             ("remove without path", ["config", "remove"], valid, False, ws.EXIT_CANNOT_RUN),
             ("scan, no config", ["scan"], None, False, ws.EXIT_CANNOT_RUN),
+            ("machine names an org no repo uses", ["status"],
+             dict(valid, code={"repos": [{"url": "u", "path": "code/p/app"}]},
+                  machines={"m": {"skip_orgs": ["typo"]}}), False, ws.EXIT_CANNOT_RUN),
         ]
         for label, argv, config, dir_exists, expected in cases:
             with self.subTest(label):
@@ -1384,7 +1385,7 @@ class ConfigFileTestCase(SafeTestCase):
         self.config_dir.mkdir()
         self.config_file = self.config_dir / "config.json"
         self.write({"machine": "m", "workspace_root": str(self.root),
-                    "code": {"orgs": ["personal"], "repos": []}})
+                    "code": {"repos": []}})
         self.patches = [patch.object(ws, "CONFIG_DIR", self.config_dir),
                         patch.object(ws, "CONFIG_FILE", self.config_file)]
         for p in self.patches:
@@ -1426,11 +1427,11 @@ class TestConfigAdd(ConfigFileTestCase):
         self.assertTrue(err.startswith("Repo in config\n  added "), err)
         self.assertIn("workspace init", err)
 
-    def test_adds_a_new_org(self):
-        code, _, err = self.run_cli(["config", "add", "git@x:org/app.git", "--path", "code/org-9/app"])
+    def test_a_new_org_needs_only_the_repo(self):
+        code, _, _ = self.run_cli(["config", "add", "git@x:org/app.git", "--path", "code/org-9/app"])
         self.assertEqual(code, 0)
-        self.assertEqual(self.read()["code"]["orgs"], ["personal", "org-9"])
-        self.assertIn("code.orgs  org-9", err)
+        self.assertNotIn("orgs", self.read()["code"])
+        self.assertEqual(ws.config_orgs(self.read()), ["org-9"])
 
     def test_mode_puts_it_in_external_code(self):
         code, _, _ = self.run_cli(["config", "add", "https://x/them/lib.git", "--mode", "read"])
@@ -1467,7 +1468,7 @@ class TestConfigAdd(ConfigFileTestCase):
 
     def test_keeps_every_other_key_and_its_order(self):
         config = {"machine": "m", "workspace_root": str(self.root), "dotfiles": "~/d",
-                  "code": {"orgs": ["personal"], "repos": []}, "machines": {"m": {"skip": ["studio"]}}}
+                  "code": {"repos": []}, "machines": {"m": {"skip": ["studio"]}}}
         self.write(config)
         self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
         after = self.read()
@@ -1529,7 +1530,7 @@ class TestScan(ConfigFileTestCase):
     def setUp(self):
         super().setUp()
         self.write({"machine": "m", "workspace_root": str(self.root),
-                    "code": {"orgs": ["personal"], "repos": [{"url": "u", "path": "code/personal/known"}]}})
+                    "code": {"repos": [{"url": "u", "path": "code/personal/known"}]}})
         for path in ["code/personal/known", "code/personal/new", "external-code/lib",
                      "notebooks/no-remote",
                      # a repo inside a repo, shallow enough that only stopping at the outer repo hides it
@@ -1614,11 +1615,11 @@ class TestJsonOutput(ConfigFileTestCase):
             _, out, _ = self.run_cli(["status", "--json"])
         self.assertIsNone(json.loads(out)["machine"])
 
-    def test_status_json_leaves_out_code_orgs_this_machine_skips(self):
+    def test_status_json_leaves_out_orgs_this_machine_skips(self):
         self.write({"machine": "m", "workspace_root": str(self.root),
                     "code": {"repos": [{"url": "u", "path": "code/personal/app"},
                                        {"url": "v", "path": "code/org-1/tool"}]},
-                    "machines": {"m": {"code_orgs": ["org-1"]}}})
+                    "machines": {"m": {"only_orgs": ["org-1"]}}})
         _, out, _ = self.run_cli(["status", "--json"])
         self.assertEqual([r["path"] for r in json.loads(out)["repos"]], ["code/org-1/tool"])
 
@@ -1630,6 +1631,54 @@ class TestJsonOutput(ConfigFileTestCase):
         self.assertEqual(set(data), {"errors", "warnings"})
         self.assertTrue(any("Missing directory" in e for e in data["errors"]))
 
+
+
+class TestMachineOrgs(ConfigFileTestCase):
+    """skip_orgs and only_orgs choose which code/ orgs a machine gets (ADR-0013)."""
+
+    def config(self, **machine):
+        return {"machine": "m", "workspace_root": str(self.root),
+                "code": {"repos": [{"url": "a", "path": "code/personal/a"},
+                                   {"url": "b", "path": "code/org-1/b"},
+                                   {"url": "c", "path": "code/org-2/c"}]},
+                "machines": {"m": machine}}
+
+    def test_orgs_come_from_repo_paths(self):
+        self.assertEqual(ws.config_orgs(self.config()), ["personal", "org-1", "org-2"])
+
+    def test_which_orgs_a_machine_gets(self):
+        cases = [
+            ("neither", {}, ["personal", "org-1", "org-2"]),
+            ("skip", {"skip_orgs": ["org-1"]}, ["personal", "org-2"]),
+            ("only", {"only_orgs": ["org-1"]}, ["org-1"]),
+            ("both, skip wins", {"only_orgs": ["org-1", "org-2"], "skip_orgs": ["org-2"]}, ["org-1"]),
+        ]
+        for label, machine, expected in cases:
+            with self.subTest(label):
+                self.write(self.config(**machine))
+                _, out, _ = self.run_cli(["status", "--json"])
+                self.assertEqual([r["path"].split("/")[1] for r in json.loads(out)["repos"]], expected)
+
+    def test_validate_reports_an_org_in_both_lists(self):
+        self.write(self.config(only_orgs=["org-1"], skip_orgs=["org-1"]))
+        code, out, _ = self.run_cli(["validate", "--json"])
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertIn("Machine m has org-1 in both only_orgs and skip_orgs; it is skipped", json.loads(out)["errors"])
+
+    def test_validate_doesnt_report_skipped_repos_as_missing(self):
+        self.write(self.config(skip_orgs=["org-1"]))
+        _, out, _ = self.run_cli(["validate", "--json"])
+        errors = json.loads(out)["errors"]
+        self.assertIn("Missing repo: code/personal/a", errors)
+        self.assertNotIn("Missing repo: code/org-1/b", errors)
+
+    def test_refuses_an_org_no_repo_uses(self):
+        for key in ("skip_orgs", "only_orgs"):
+            with self.subTest(key):
+                self.write(self.config(**{key: ["org-9"]}))
+                code, out, err = self.run_cli(["status"])
+                self.assertEqual((code, out), (ws.EXIT_CANNOT_RUN, ""))
+                self.assertIn(f"machines.m.{key} has org-9", err)
 
 
 class FakeGit:
@@ -1883,7 +1932,7 @@ class TestMove(ConfigFileTestCase):
         self.assertIn("--force", err)
 
     def test_moves_a_configured_repo_between_sections(self):
-        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"orgs": ["third-party"], "repos": [
+        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"repos": [
             {"url": "https://x/them/lib.git", "path": "code/third-party/lib"}]}})
         lib = self.make("code/third-party/lib")
         (lib / ".git").mkdir()
@@ -1921,10 +1970,9 @@ class TestMove(ConfigFileTestCase):
         self.make("external-code/lib")
         self.assertEqual(self.run_cli(["move", "external-code/lib", "code/personal/lib"])[0], 0)
         self.assertEqual(self.read()["code"]["repos"], [{"url": "u", "path": "code/personal/lib"}])
-        self.assertEqual(self.read()["code"]["orgs"], ["personal"])
 
     def test_moves_every_repo_inside_a_folder(self):
-        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"orgs": ["old"], "repos": [
+        self.write({"machine": "m", "workspace_root": str(self.root), "code": {"repos": [
             {"url": "u1", "path": "code/old/a"}, {"url": "u2", "path": "code/old/b"},
             {"url": "u3", "path": "code/older/c"}]}})
         self.make("code/old/a")
@@ -1932,7 +1980,6 @@ class TestMove(ConfigFileTestCase):
         self.assertEqual(self.run_cli(["move", "code/old", "code/new"])[0], 0)
         paths = [r["path"] for r in self.read()["code"]["repos"]]
         self.assertEqual(paths, ["code/new/a", "code/new/b", "code/older/c"])
-        self.assertIn("new", self.read()["code"]["orgs"])
 
     def test_refuses_before_moving_when_config_cant_follow(self):
         self.write({"machine": "m", "workspace_root": str(self.root), "code": {"repos": [

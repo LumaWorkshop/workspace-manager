@@ -189,6 +189,47 @@ def check_config(config):
                 code=EXIT_CANNOT_RUN,
             )
 
+    # A misspelled org would silently skip or include nothing (ADR-0013).
+    orgs = config_orgs(config)
+    for name, machine in config.get("machines", {}).items():
+        for key in ("skip_orgs", "only_orgs"):
+            unknown = [org for org in machine.get(key, []) if org not in orgs]
+            if unknown:
+                refuse(
+                    f"Machine {name} names an org no repo uses",
+                    [f"machines.{name}.{key} has {', '.join(unknown)}, and no code repo is under "
+                     f"{', '.join('code/' + org + '/' for org in unknown)}"],
+                    "Fix the name, or remove it, with",
+                    "workspace config edit",
+                    code=EXIT_CANNOT_RUN,
+                )
+
+
+def config_orgs(config):
+    """The orgs under code/, taken from the code repos' paths."""
+    orgs = []
+    for repo in config.get("code", {}).get("repos", []):
+        parts = repo["path"].split("/")
+        if len(parts) >= 3 and parts[1] not in orgs:
+            orgs.append(parts[1])
+    return orgs
+
+
+def machine_gets_org(machine_config, org):
+    """Whether this machine gets code/<org>/. skip_orgs wins over only_orgs (ADR-0013)."""
+    only = machine_config.get("only_orgs")
+    if only is not None and org not in only:
+        return False
+    return org not in machine_config.get("skip_orgs", [])
+
+
+def machine_gets_repo(machine_config, skip_dirs, section, path):
+    """Whether this machine gets a configured repo, by its section and, for code/, its org."""
+    if section in skip_dirs:
+        return False
+    parts = path.split("/")
+    return section != "code" or len(parts) < 2 or machine_gets_org(machine_config, parts[1])
+
 
 def write_config(config):
     """Write config back as 2-space JSON, through a symlink if config.json is one."""
@@ -415,10 +456,8 @@ def cmd_init(args):
 
     # Step 3: Create org directories under code/
     if "code" not in skip_dirs:
-        orgs = config.get("code", {}).get("orgs", [])
-        code_orgs_filter = machine_config.get("code_orgs")
-        for org in orgs:
-            if code_orgs_filter and org not in code_orgs_filter:
+        for org in config_orgs(config):
+            if not machine_gets_org(machine_config, org):
                 say(f"  Skipping code/{org}/ (machine config)")
                 continue
             org_path = workspace_root / "code" / org
@@ -474,7 +513,6 @@ def cmd_init(args):
 
 def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
     """Clone all repos defined in config. Returns how many clones failed."""
-    code_orgs_filter = machine_config.get("code_orgs")
     failed = 0
 
     for section in REPO_SECTIONS:
@@ -484,14 +522,8 @@ def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
         for repo in repos:
             url = repo["url"]
             rel_path = repo["path"]
-
-            # Skip code repos not in machine's org filter
-            if section == "code" and code_orgs_filter:
-                parts = rel_path.split("/")
-                if len(parts) >= 2:
-                    org = parts[1]
-                    if org not in code_orgs_filter:
-                        continue
+            if not machine_gets_repo(machine_config, skip_dirs, section, rel_path):
+                continue
 
             full_path = workspace_root / rel_path
             if full_path.exists():
@@ -745,12 +777,6 @@ def config_add(args):
 
     new = copy.deepcopy(config)
     new.setdefault(section, {}).setdefault("repos", []).append(entry)
-    added_org = None
-    if section == "code":
-        orgs = new["code"].setdefault("orgs", [])
-        if parts[1] not in orgs:
-            orgs.append(parts[1])
-            added_org = parts[1]
     write_config(new)
 
     remotes, remotes_ok = [], True
@@ -759,8 +785,6 @@ def config_add(args):
 
     say("Repo in config")
     say(f"  added    {section}.repos  {path}")
-    if added_org:
-        say(f"  added    code.orgs  {added_org}")
     for what in remotes:
         say(f"  set      {what}")
     if not remotes_ok:
@@ -971,8 +995,6 @@ def moved_config(config, source_rel, dest_rel):
             else:
                 repo.pop("mode", None)
                 repo.pop("upstream", None)
-            if new_section == "code" and parts[1] not in new["code"].setdefault("orgs", []):
-                new["code"]["orgs"].append(parts[1])
             moves.append({"path_from": path, "path_to": new_path, "section_from": section, "section_to": new_section})
     return new, moves
 
@@ -1228,15 +1250,11 @@ def cmd_validate(args):
         if not dir_path.exists():
             errors.append(f"Missing directory: {d}/")
 
-    # Check org directories
-    orgs = config.get("code", {}).get("orgs", [])
-    code_orgs_filter = machine_config.get("code_orgs")
-    for org in orgs:
-        if code_orgs_filter and org not in code_orgs_filter:
-            continue
-        org_path = workspace_root / "code" / org
-        if not org_path.exists():
-            errors.append(f"Missing org directory: code/{org}/")
+    # An org in both lists is skipped, but the config contradicts itself (ADR-0013)
+    for name, machine in config.get("machines", {}).items():
+        for org in machine.get("only_orgs", []):
+            if org in machine.get("skip_orgs", []):
+                errors.append(f"Machine {name} has {org} in both only_orgs and skip_orgs; it is skipped")
 
     # Check repos
     for section in REPO_SECTIONS:
@@ -1245,6 +1263,8 @@ def cmd_validate(args):
         repos = config.get(section, {}).get("repos", [])
         for repo in repos:
             rel_path = repo["path"]
+            if not machine_gets_repo(machine_config, skip_dirs, section, rel_path):
+                continue
             full_path = workspace_root / rel_path
             if not full_path.exists():
                 errors.append(f"Missing repo: {rel_path}")
@@ -1273,7 +1293,7 @@ def cmd_validate(args):
         if not dir_path.exists():
             continue
         if d == "code":
-            known_orgs = set(orgs)
+            known_orgs = set(config_orgs(config))
             for child in dir_path.iterdir():
                 if child.is_dir() and child.name not in known_orgs:
                     warnings.append(f"Extra directory not in config: code/{child.name}/")
@@ -1302,7 +1322,6 @@ def cmd_status(args):
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
     skip_dirs = set(machine_config.get("skip", []))
-    code_orgs_filter = machine_config.get("code_orgs")
 
     directories = []
     for d in TOP_LEVEL_DIRS:
@@ -1316,12 +1335,8 @@ def cmd_status(args):
 
     repos = []
     for section, repo in configured_repos(config):
-        if section in skip_dirs:
+        if not machine_gets_repo(machine_config, skip_dirs, section, repo["path"]):
             continue
-        if section == "code" and code_orgs_filter:
-            parts = repo["path"].split("/")
-            if len(parts) >= 2 and parts[1] not in code_orgs_filter:
-                continue
         entry = {
             "section": section,
             "path": repo["path"],
@@ -1468,7 +1483,6 @@ NOTES
   Without --path, add uses the path of a matching clone already in the
   workspace, or external-code/<name> when --mode is given.
   Adding an external repo that's already cloned sets its remotes for its mode.
-  add also adds a new org to code.orgs.
   add and remove rewrite config.json as 2-space JSON, through the symlink if
   config.json is one.
 

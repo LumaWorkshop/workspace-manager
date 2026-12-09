@@ -26,18 +26,20 @@ Each machine has a different subset of the workspace. The `machines` section of 
   "machine": "macbook-personal",
   "machines": {
     "macbook-personal": {
-      "skip": []
+      "skip": [],
+      "skip_orgs": ["org-1"]
     },
     "macbook-work": {
       "skip": ["studio", "notebooks"],
-      "code_orgs": ["org-1"]
+      "only_orgs": ["org-1"]
     }
   }
 }
 ```
 
 - **`skip`** — top-level directories to skip entirely on this machine
-- **`code_orgs`** — limit which org directories are created and which code repos are cloned
+- **`skip_orgs`** — orgs under `code/` this machine doesn't get
+- **`only_orgs`** — the only orgs under `code/` this machine gets. An org in both is skipped ([ADR-0013](decisions/ADR-0013-machine-orgs.md))
 
 A bootstrap script reads the manifest and clones the repos. This can be as simple as a shell script or as structured as an Ansible playbook.
 
