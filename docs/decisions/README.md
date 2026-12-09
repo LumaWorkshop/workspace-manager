@@ -71,3 +71,4 @@ unrelated cases.
 | [ADR-0015 List every repo in one repos list, with its section taken from its path](ADR-0015-one-repos-list.md) | draft |
 | [ADR-0016 config.json is shared by every machine, and config.local.json belongs to one](ADR-0016-config-local.md) | draft |
 | [ADR-0017 List the folders init creates as one layout, anywhere in the workspace](ADR-0017-layout.md) | draft |
+| [ADR-0018 Check a move in three layers: known markers, a search for the old path, and trying it](ADR-0018-move-checks.md) | draft |
