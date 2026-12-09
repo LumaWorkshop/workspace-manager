@@ -1364,7 +1364,7 @@ class TestPlugin(SafeTestCase):
                 self.assertRegex(front, r"\ndescription: \S")
 
     def test_skills_only_offer_commands_that_parse(self):
-        parser, _ = ws.build_parser()
+        parser, subcommands = ws.build_parser()
         for skill in self.skills():
             commands = re.findall(r"`(workspace [^`]+)`|^(workspace .+)$", skill.read_text(), re.M)
             commands = [a or b for a, b in commands]
@@ -1373,6 +1373,9 @@ class TestPlugin(SafeTestCase):
                 with self.subTest(command):
                     argv = re.sub(r"\[([^]]*)\]", lambda m: m.group(1).split()[0], command)
                     argv = re.sub(r"<[^>]+>", "x", argv).split()[1:]
+                    if len(argv) == 1:  # a mention of the command, not a full command line
+                        self.assertIn(argv[0], subcommands)
+                        continue
                     with redirect_stderr(io.StringIO()):
                         parser.parse_args(argv)
 
