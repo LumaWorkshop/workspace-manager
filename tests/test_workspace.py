@@ -1114,8 +1114,12 @@ class TestMessages(SafeTestCase):
             ("unknown external mode", ["status"],
              {"repos": [{"url": "u", "path": "external-code/x", "mode": "fork"}]},
              False, ws.EXIT_CANNOT_RUN),
-            ("external repo outside external-code/", ["status"],
+            ("code repo without an org", ["status"],
              {"repos": [{"url": "u", "path": "code/x"}]}, False, ws.EXIT_CANNOT_RUN),
+            ("repo outside the repo sections", ["status"],
+             {"repos": [{"url": "u", "path": "studio/x"}]}, False, ws.EXIT_CANNOT_RUN),
+            ("mode on a repo outside external-code/", ["status"],
+             {"repos": [{"url": "u", "path": "code/p/x", "mode": "read"}]}, False, ws.EXIT_CANNOT_RUN),
             ("add without url", ["config", "add"], valid, False, ws.EXIT_CANNOT_RUN),
             ("add needs a path", ["config", "add", "git@x:you/app.git"], valid, False, ws.EXIT_CANNOT_RUN),
             ("add outside the repo sections", ["config", "add", "u", "--path", "tmp/app"], valid, False,
@@ -1394,6 +1398,24 @@ class ConfigFileTestCase(SafeTestCase):
             except SystemExit as e:
                 code = e.code
         return code, out.getvalue(), err.getvalue()
+
+
+class TestDotfiles(ConfigFileTestCase):
+    """The dotfiles link is managed only when config sets dotfiles."""
+
+    def test_without_dotfiles_there_is_no_link_and_nothing_to_report(self):
+        self.write({"workspace_root": str(self.root)})
+        _, out, _ = self.run_cli(["validate", "--json"])
+        report = json.loads(out)
+        self.assertFalse(any("dotfiles" in m for m in report["errors"] + report["warnings"]), report)
+        with redirect_stderr(io.StringIO()):
+            ws.cmd_init(MagicMock(dry_run=False))
+        self.assertFalse((self.root / "dotfiles").is_symlink())
+
+    def test_with_dotfiles_a_missing_link_is_an_error(self):
+        self.write({"workspace_root": str(self.root), "dotfiles": str(self.root / "dots")})
+        _, out, _ = self.run_cli(["validate", "--json"])
+        self.assertIn("Missing dotfiles symlink", json.loads(out)["errors"])
 
 
 class TestConfigAdd(ConfigFileTestCase):
