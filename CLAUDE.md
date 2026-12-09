@@ -49,7 +49,7 @@ That command can't know the maintainer's org and repo names, so read the diff as
 ## Command line
 
 - The CLI follows the [command-line-interface bundle](https://github.com/LumaStack/luma-catalog-prototype/tree/main/catalog/bundles/command-line-interface) and [clig.dev](https://clig.dev). Read its policies before changing a command, flag, help page, or message.
-- Decisions that overrule or fill gaps in those guides live in `docs/decisions/` (see its README). Only `provisional` or `stable` records are in force; never promote a `draft` without the owner saying so.
+- Decisions that overrule or fill gaps in those guides live in `docs/decisions/` (see its README). Only `provisional` or `stable` records are in force; never promote a `draft` without the owner saying so. One record per decision: combine decisions only when they stand or fall together, never because they came up together (see the README's *One record per decision*).
 - Help pages are hand-written in `HELP` and `USAGE` in `cli.py`. Add a command there and in `build_parser()` together; the tests fail if they disagree.
 - Exit with `EXIT_OK`, `EXIT_FAILED`, or `EXIT_CANNOT_RUN`, never a bare number (ADR-0001).
 - Messages go to stderr through `say()` and `refuse()`; only data goes to stdout (ADR-0002). Add every new refusal to `TestMessages.test_refusals`.
