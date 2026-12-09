@@ -41,3 +41,5 @@ number it was decided under.
 | [ADR-0011 Make scratch/ a default top-level folder for throwaway work](ADR-0011-scratch.md) | draft |
 | [ADR-0012 Move folders only through workspace move, which detects, refuses and logs](ADR-0012-workspace-move.md) | draft |
 | [ADR-0013 Orgs come from repo paths, and machines choose them with skip_orgs and only_orgs](ADR-0013-machine-orgs.md) | draft |
+| [ADR-0014 Detect repos that moved or changed remote, and leave mirroring to the hosts](ADR-0014-drift-checks.md) | draft |
+| [ADR-0015 One repos list, the machine name in config.local.json, and dotfiles only when set](ADR-0015-config-shape.md) | draft |
