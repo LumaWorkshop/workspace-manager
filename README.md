@@ -311,6 +311,7 @@ The tool uses only the Python standard library at runtime.
 - [decisions](docs/decisions/) — Recorded decisions and their reasoning
 - [sync-workflow](docs/sync-workflow.md) — Multi-machine sync strategy
 - [releasing](docs/releasing.md) — How to cut a release
+- [git-host-tools](docs/git-host-tools.md) — Command-line tools for GitHub, Forgejo and Gitea
 
 ## License
 
