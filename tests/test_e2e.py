@@ -267,8 +267,8 @@ class TestEndToEnd(unittest.TestCase):
             self.assertIn("Your other machines replay it once the config repo is pushed.", err)
             [migration] = [json.loads(l) for l in (cfg_a / "migrations.jsonl").read_text().splitlines()]
             code, out, _ = run(env_a, "doctor", "--json")
-            problems = {c["name"]: c["problem"] for c in json.loads(out)["checks"] if c["problem"]}
-            self.assertEqual((code, list(problems)), (1, ["config repo"]))
+            flagged = {c["name"]: c["status"] for c in json.loads(out)["checks"] if c["status"] in ("warning", "problem")}
+            self.assertEqual((code, flagged), (0, {"config repo": "warning"}))
             self.assertEqual((migration["path_from"], migration["machine"]), ("code/personal/app", "a"))
             git_in(env_a, cfg_a, "add", "-A")
             git_in(env_a, cfg_a, "commit", "-qm", "Move app")
