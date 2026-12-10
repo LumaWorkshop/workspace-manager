@@ -158,13 +158,13 @@ class TestEndToEnd(unittest.TestCase):
             app = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/app")
             self.assertEqual((app["uncommitted"], app["unpushed"], app["no_upstream"]), (0, 2, 1))
             code, out, err = self.ws("status")
-            self.assertIn("Only on this machine:", err)
+            self.assertIn("LOCAL WORK", out)
             self.git("push", "-q", "origin", "main", "idea", cwd=w / "code/personal/app")
             self.git("branch", "-q", "-u", "origin/idea", "idea", cwd=w / "code/personal/app")
             code, out, err = self.ws("status", "--json")
             app = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/app")
             self.assertEqual((app["unpushed"], app["no_upstream"]), (0, 0))
-            self.assertNotIn("Only on this machine", self.ws("status")[2])
+            self.assertNotIn("LOCAL WORK", self.ws("status")[1])
 
         self.git("clone", "-q", self.url("tool"), str(w / "code/personal/tool"))
         with self.subTest("scan finds a repo config doesn't list, and config add records it"):

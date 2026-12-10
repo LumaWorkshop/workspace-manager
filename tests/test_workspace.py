@@ -650,8 +650,9 @@ class TestStatus(SafeTestCase):
                 ws.cmd_status(args)
 
             output = f.getvalue()
-            self.assertIn("ok", output)
-            self.assertIn("MISSING", output)
+            self.assertIn("missing", next(l for l in output.splitlines() if l.startswith("repos:")))
+            self.assertIn("MISSING\n", output)
+            self.assertIn("  Clone with: workspace init", output)
 
 
 class TestPull(SafeTestCase):
@@ -2632,13 +2633,19 @@ class TestSetUrl(MigrationsTestCase):
 
 
 class SyncGit:
-    """A subprocess.run stand-in answering the git commands status uses, per repo path."""
+    """A subprocess.run stand-in answering the git commands status uses, per repo or worktree path.
+
+    Each repo is a dict: uncommitted, unpushed, stashes, remotes, branches as
+    (head, ref, upstream, track, commits no remote has), and worktrees as
+    (path, branch, stale).
+    """
 
     def __init__(self, repos):
-        # {path: {"uncommitted": n, "unpushed": n, "branches": [(ref, upstream, track, unique)], "stashes": n, "remotes": [...]}}
         self.repos = repos
+        self.calls = []
 
     def __call__(self, cmd, **kwargs):
+        self.calls.append(cmd)
         repo = self.repos.get(cmd[2])
         if repo is None:
             return MagicMock(returncode=128, stdout="", stderr="not a git repository")
@@ -2650,34 +2657,42 @@ class SyncGit:
         if args == ["rev-list", "--count", "--branches", "--not", "--remotes"]:
             return out(f"{repo.get('unpushed', 0)}\n")
         if args[0] == "for-each-ref":
-            return out("".join(f"{ref}\t{up}\t{track}\n" for ref, up, track, _ in repo.get("branches", [])))
+            return out("".join(f"{h}\t{ref}\t{up}\t{track}\n" for h, ref, up, track, _ in repo.get("branches", [])))
         if args[:2] == ["rev-list", "--count"]:
-            unique = next(u for ref, _, _, u in repo.get("branches", []) if ref == args[2])
-            return out(f"{unique}\n")
+            return out(f"{next(u for _, ref, _, _, u in repo.get('branches', []) if ref == args[2])}\n")
         if args[:2] == ["stash", "list"]:
             return out("".join(f"stash@{{{i}}}: wip\n" for i in range(repo.get("stashes", 0))))
         if args == ["remote"]:
             return out("".join(f"{r}\n" for r in repo.get("remotes", ["origin"])))
+        if args == ["worktree", "list", "--porcelain"]:
+            text = f"worktree {cmd[2]}\nHEAD 0\nbranch refs/heads/main\n\n"
+            for path, branch, stale in repo.get("worktrees", []):
+                text += f"worktree {path}\nHEAD 0\nbranch refs/heads/{branch}\n" + ("prunable gitdir file points to non-existent location\n" if stale else "") + "\n"
+            return out(text)
         raise AssertionError(f"unexpected git command: {args}")
 
 
 class TestStatusSync(ConfigFileTestCase):
-    """status shows work that exists only on this machine (ADR-0021)."""
+    """status shows only what needs attention: missing repos and work only on this machine (ADR-0021)."""
 
     def setUp(self):
         super().setUp()
         self.write({"workspace_root": str(self.root), "repos": [
             {"url": "u1", "path": "code/personal/busy"}, {"url": "u2", "path": "code/personal/clean"},
             {"url": "u3", "path": "code/personal/lonely"}, {"url": "u4", "path": "code/personal/gone"}]})
+        for d in ws.TOP_LEVEL_DIRS:
+            (self.root / d).mkdir(exist_ok=True)
         for name in ("busy", "clean", "lonely"):
             self.clone_on_disk(f"code/personal/{name}")
+        self.busy = str(self.root / "code/personal/busy")
         self.git = SyncGit({
-            str(self.root / "code/personal/busy"): {
+            self.busy: {
                 "uncommitted": 11, "unpushed": 2, "stashes": 1,
-                "branches": [("refs/heads/main", "refs/remotes/origin/main", "[ahead 2]", 2),
-                             ("refs/heads/merged", "", "", 0),
-                             ("refs/heads/idea", "refs/remotes/origin/idea", "[gone]", 3)]},
-            str(self.root / "code/personal/clean"): {"branches": [("refs/heads/main", "refs/remotes/origin/main", "", 0)]},
+                "branches": [("*", "refs/heads/main", "refs/remotes/origin/main", "[ahead 2, behind 3]", 2),
+                             (" ", "refs/heads/merged", "", "", 0),
+                             (" ", "refs/heads/old", "refs/remotes/origin/main", "[behind 200]", 0),
+                             (" ", "refs/heads/idea", "refs/remotes/origin/idea", "[gone]", 3)]},
+            str(self.root / "code/personal/clean"): {"branches": [("*", "refs/heads/main", "refs/remotes/origin/main", "", 0)]},
             str(self.root / "code/personal/lonely"): {"remotes": []},
         })
 
@@ -2685,64 +2700,92 @@ class TestStatusSync(ConfigFileTestCase):
         out, err = io.StringIO(), io.StringIO()
         with patch("subprocess.run", side_effect=self.git), redirect_stdout(out), redirect_stderr(err):
             ws.main(["status", *args])
-        return out.getvalue(), err.getvalue()
+        self.assertEqual(err.getvalue(), "")
+        return out.getvalue()
+
+    def repo(self, path):
+        return next(r for r in json.loads(self.status("--json"))["repos"] if r["path"] == path)
 
     def test_json_fields(self):
-        out, _ = self.status("--json")
-        data = json.loads(out)
-        repos = {r["path"]: r for r in data["repos"]}
-        self.assertEqual({k: repos["code/personal/busy"][k] for k in ("uncommitted", "unpushed", "no_upstream", "stashes", "remote")},
-                         {"uncommitted": 11, "unpushed": 2, "no_upstream": 1, "stashes": 1, "remote": True})
-        self.assertFalse(repos["code/personal/lonely"]["remote"])
-        self.assertNotIn("uncommitted", repos["code/personal/gone"])
-        self.assertEqual(data["unsynced"], 2)
+        busy = self.repo("code/personal/busy")
+        self.assertEqual({k: busy[k] for k in ("uncommitted", "unpushed", "behind", "no_upstream", "stashes", "remote", "worktrees")},
+                         {"uncommitted": 11, "unpushed": 2, "behind": 3, "no_upstream": 1, "stashes": 1, "remote": True,
+                          "worktrees": []})
+        self.assertFalse(self.repo("code/personal/lonely")["remote"])
+        self.assertNotIn("uncommitted", self.repo("code/personal/gone"))
+        self.assertEqual(json.loads(self.status("--json"))["unsynced"], 2)
+
+    def test_behind_counts_only_the_checked_out_branch(self):
+        self.assertEqual(self.repo("code/personal/busy")["behind"], 3)  # not 3 + 200
 
     def test_a_merged_branch_with_no_upstream_isnt_at_risk(self):
-        out, _ = self.status("--json")
-        busy = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/busy")
-        self.assertEqual(busy["no_upstream"], 1)  # "idea" has 3 commits no remote has; "merged" has none
+        self.assertEqual(self.repo("code/personal/busy")["no_upstream"], 1)  # "idea" counts; "merged" doesn't
 
-    def test_listing_and_summary(self):
-        out, err = self.status()
-        self.assertIn("code/personal/busy", out)
-        self.assertIn("11 uncommitted, 2 unpushed, 1 branch with no upstream, 1 stash", out)
-        self.assertIn("no remote", out)
-        clean_line = next(l for l in out.splitlines() if "code/personal/clean" in l)
-        self.assertTrue(clean_line.rstrip().endswith("ok"), clean_line)
-        self.assertIn("Only on this machine:\n", err)
-        summary = err.split("Only on this machine:\n")[1]
-        self.assertIn("code/personal/busy", summary)
-        self.assertIn("code/personal/lonely", summary)
-        self.assertNotIn("code/personal/clean", summary)
+    def test_layout(self):
+        lines = self.status().splitlines()
+        self.assertEqual(lines[0], "machine:         m")
+        self.assertEqual(lines[1], f"workspace root:  {self.root}")
+        self.assertEqual(lines[2], f"config folder:   {self.config_dir}")
+        self.assertEqual(lines[3], "repos:           4: 1 fine, 2 with local work, 1 missing")
+        self.assertEqual(lines[4], "folders:         all 6 present")
+        self.assertEqual(lines[6:8], ["MISSING", "code/personal/gone  Clone with: workspace init"])
+        header = lines[9]
+        self.assertTrue(header.startswith("LOCAL WORK"), header)
+        self.assertTrue(header.endswith("CHANGED  UNPUSHED  BEHIND  STASH  BRANCHES"), header)
+        rows = lines[10:]
+        self.assertEqual([r.split()[0] for r in rows], ["code/personal/busy", "code/personal/lonely"])
+        self.assertEqual(rows[0].split()[1:], ["11", "2", "3", "1", "1"])
+        self.assertTrue(rows[1].endswith("no remote"), rows[1])
+        for row in rows:  # each number ends under the end of its heading
+            for _, label in ws.SYNC_COLUMNS:
+                end = header.index(label) + len(label)
+                self.assertIn(row[end - 1:end], (" ", *"0123456789"), row)
 
-    def test_long_paths_keep_the_columns_aligned(self):
-        long = "code/personal/" + "x" * 60
-        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": long},
-                                                                {"url": "v", "path": "code/personal/busy"}]})
-        out, _ = self.status()
-        lines = [l for l in out.splitlines() if "code/personal/" in l]
-        self.assertEqual(len({l.index(" ok") if " ok" in l else l.index(" MISSING") for l in lines}), 1, lines)
+    def test_rows_are_sorted_by_path(self):
+        self.write({"workspace_root": str(self.root), "repos": [
+            {"url": "u3", "path": "code/personal/lonely"}, {"url": "u1", "path": "code/personal/busy"}]})
+        rows = [l.split()[0] for l in self.status().splitlines() if l.startswith("code/")]
+        self.assertEqual(rows, sorted(rows))
 
-    def test_no_summary_when_everything_is_pushed(self):
-        self.git.repos = {str(self.root / f"code/personal/{n}"): {} for n in ("busy", "clean", "lonely")}
-        _, err = self.status()
-        self.assertNotIn("Only on this machine", err)
+    def test_one_line_when_everything_is_fine(self):
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u2", "path": "code/personal/clean"}]})
+        lines = self.status().splitlines()
+        self.assertEqual(lines[3:], ["repos:           all 1 cloned, committed and pushed", "folders:         all 6 present"])
+
+    def test_worktrees_all_clean_are_one_line(self):
+        wt = self.root / "code/personal/busy/.claude/worktrees"
+        for name in ("a", "b"):
+            (wt / name).mkdir(parents=True)
+            self.git.repos[str(wt / name)] = {}
+        self.git.repos[self.busy]["worktrees"] = [(str(wt / "a"), "a", False), (str(wt / "b"), "b", False)]
+        self.assertIn("\n  2 worktrees in .claude/worktrees/, all clean\n", self.status())
+
+    def test_a_worktree_with_changes_or_gone_is_listed(self):
+        (self.root / "wt-a").mkdir()
+        self.git.repos[str(self.root / "wt-a")] = {"uncommitted": 5}
+        self.git.repos[str(self.root / "code/personal/clean")]["worktrees"] = [
+            (str(self.root / "wt-a"), "feature", False), (str(self.root / "wt-gone"), "hotfix", True)]
+        out = self.status()
+        self.assertIn("code/personal/clean", out)  # clean itself, but its worktrees aren't
+        self.assertIn("  (feature)  5 changed", out)
+        self.assertIn("  (hotfix)  stale: its folder is gone. Clean up with: git -C code/personal/clean worktree prune", out)
+        clean = self.repo("code/personal/clean")
+        self.assertEqual([(w["branch"], w["uncommitted"], w["stale"]) for w in clean["worktrees"]],
+                         [("feature", 5, False), ("hotfix", 0, True)])
+
+    def test_waiting_changes_from_other_machines(self):
+        (self.config_dir / "migrations.jsonl").write_text(json.dumps(
+            {"id": "01900000-0000-7000-8000-000000000000", "kind": "move", "path_from": "a", "path_to": "b"}) + "\n")
+        self.assertTrue(self.status().endswith(
+            "1 change from other machines is waiting. See them with: workspace migrate --dry-run\n"))
 
     def test_a_clone_git_cant_read_gets_no_fields(self):
         del self.git.repos[str(self.root / "code/personal/clean")]
-        out, _ = self.status("--json")
-        clean = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/clean")
-        self.assertEqual(set(clean), {"section", "path", "url", "status"})
+        self.assertEqual(set(self.repo("code/personal/clean")), {"section", "path", "url", "status"})
 
     def test_status_never_fetches(self):
-        calls = []
-        def record(cmd, **kwargs):
-            calls.append(cmd)
-            return self.git(cmd, **kwargs)
-        with patch("subprocess.run", side_effect=record), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            ws.main(["status"])
-        self.assertFalse([c for c in calls if any(w in c for w in ("fetch", "pull", "push"))])
-
+        self.status()
+        self.assertFalse([c for c in self.git.calls if any(w in c for w in ("fetch", "pull", "push"))])
 
 
 class ConfigRepoGit:
