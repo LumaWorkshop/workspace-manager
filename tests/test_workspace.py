@@ -2850,10 +2850,13 @@ class TestDoctor(ConfigFileTestCase):
         code, out, err = self.doctor()
         self.assertEqual((code, err), (0, ""))
         lines = out.splitlines()
-        self.assertEqual([l.split()[1] for l in lines[:10]],
+        self.assertEqual(lines[0].split(), ["RESULT", "CHECK", "FOUND"])
+        self.assertEqual([l.split()[1] for l in lines[1:11]],
                          ["git", "config", "machine", "machine", "workspace", "dotfiles", "config", "local", "migrations", "state"])
-        self.assertTrue(lines[0].startswith("  [ok]       git"), lines[0])
-        self.assertIn("  [skipped]  dotfiles", out)
+        self.assertTrue(lines[1].startswith("[ok]       git"), lines[1])
+        self.assertIn("\n[skipped]  dotfiles", out)
+        self.assertEqual(lines[0].index("CHECK"), lines[1].index("git"))
+        self.assertEqual(lines[0].index("FOUND"), lines[1].index("/usr/bin/git"))
         self.assertEqual(lines[-1], "All checks passed.")
 
     def test_every_check_is_in_the_json(self):
@@ -2935,7 +2938,7 @@ class TestDoctor(ConfigFileTestCase):
         self.write({"workspace_root": str(self.root / "nowhere"), "repos": []})
         lines = self.doctor()[1].splitlines()
         i = next(i for i, l in enumerate(lines) if "workspace root" in l)
-        self.assertTrue(lines[i].startswith("  [warning]  workspace root"), lines[i])
+        self.assertTrue(lines[i].startswith("[warning]  workspace root"), lines[i])
         self.assertEqual(lines[i + 1].strip(), "Create it with: workspace init")
         self.assertEqual(lines[i + 1].index("Create"), lines[i].index(str(self.root)))  # under the detail column
 

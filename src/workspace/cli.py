@@ -2222,14 +2222,15 @@ def cmd_doctor(args):
         print(json.dumps({"checks": checks, "problems": len(problems), "warnings": len(warnings)}, indent=2))
     else:
         color = use_color(args)
-        name_width = max(len(c["name"]) for c in checks)
+        name_width = max(len("CHECK"), *(len(c["name"]) for c in checks))
         status_width = max(len(s) for s in STATUS_COLORS) + 2
+        print(f"{'RESULT':{status_width}}  {'CHECK':{name_width}}  FOUND")
         for c in checks:
             word = f"\033[{STATUS_COLORS[c['status']]}m{c['status']}\033[0m" if color else c["status"]
             token = f"[{word}]" + " " * (status_width - len(c["status"]) - 2)
-            print(f"  {token}  {c['name']:{name_width}}  {c['detail']}".rstrip())
+            print(f"{token}  {c['name']:{name_width}}  {c['detail']}".rstrip())
             if c["fix"]:
-                print(f"  {' ' * status_width}  {' ' * name_width}  {c['fix']}")
+                print(f"{' ' * status_width}  {' ' * name_width}  {c['fix']}")
         print()
         if problems:
             print(f"{count(len(problems), 'problem')} found" + (f", and {count(len(warnings), 'warning')}." if warnings else "."))
