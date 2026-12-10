@@ -203,7 +203,8 @@ no outward command ran.
      `workspace move` that fixes it. `init` and `pull` should say so too, so a
      machine notices the first time it's used. This covers repos in config,
      which is most moves.
-  2. **Later: move migrations in the config repo,** for folders that aren't
+  2. **Later: move migrations in the config repo,** drafted as
+     [ADR-0019](../decisions/ADR-0019-move-migrations.md), for folders that aren't
      repos in config, such as studio folders or notebooks with no remote. Each
      move is recorded in the config repo with an ID that's unique and sorts by
      time, and each machine keeps the IDs it has applied in its state folder.
