@@ -73,3 +73,4 @@ unrelated cases.
 | [ADR-0017 List the folders init creates as one layout, anywhere in the workspace](ADR-0017-layout.md) | draft |
 | [ADR-0018 Check a move in three layers: known markers, a search for the old path, and trying it](ADR-0018-move-checks.md) | draft |
 | [ADR-0019 Share moves between machines as migrations in the config repo, replayed by checking the disk](ADR-0019-move-migrations.md) | draft |
+| [ADR-0020 Change a repo's URL with workspace config set-url, recorded as a migration for the other machines](ADR-0020-set-url.md) | draft |
