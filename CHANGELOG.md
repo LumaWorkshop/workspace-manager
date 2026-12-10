@@ -8,6 +8,11 @@ how to move over.
 
 ### New
 
+- **Fetch before every push.** The push commands `workspace move` and
+  `config set-url` print now fetch and check the branch first, and the
+  `workspace-move` skill fetches before every push and stops if the branch is
+  behind. Plugin version 0.5.0.
+
 - **`workspace status` shows work that exists only on this machine,** for every
   cloned repo: uncommitted changes, commits no remote has, branches holding
   such commits with no upstream, stashes, and no remote at all. It ends by

@@ -4,6 +4,7 @@ All memories and preferences should be stored in this file, not in Claude's memo
 
 ## Rules
 
+- **Always fetch before pushing.** Run `git fetch` before every push. If the branch is behind its remote, stop and say so rather than pushing, merging, or rebasing on your own. The `workspace` plugin's skills follow the same rule, and the push commands `workspace` prints include the fetch.
 - **Always commit and push before running tests.** Tests previously destroyed this project via `shutil.move`. Safety guards exist but the commit-first rule is non-negotiable.
 - **Always run `git status` before claiming the tree is clean.** The user edits files outside of Claude. Never say "already pushed" or "nothing to commit" without checking first.
 - **Never use `rm` when reorganizing.** Move files to their new location with `mv` or `git mv`. Removing and recreating loses git history.

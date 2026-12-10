@@ -585,9 +585,12 @@ def say_push_commands(message):
     """The commands that share recorded migrations with the other machines."""
     config_dir = shlex.quote(str(CONFIG_DIR))
     say()
-    say("Your other machines replay it once the config repo is pushed:")
+    say("Your other machines replay it once the config repo is pushed. Fetch first, and if")
+    say("status says the branch is behind, pull before pushing:")
     say(f"  git -C {config_dir} add -A")
     say(f"  git -C {config_dir} commit -m {shlex.quote(message)}")
+    say(f"  git -C {config_dir} fetch")
+    say(f"  git -C {config_dir} status -sb")
     say(f"  git -C {config_dir} push")
 
 
