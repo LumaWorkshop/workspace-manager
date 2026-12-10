@@ -1401,6 +1401,14 @@ class TestFindOldPath(SafeTestCase):
             hits, _ = self.fop.search(self.old, self.home, [self.old])
         self.assertEqual(hits, [{"file": "crontab", "form": "path", "where": "content", "binary": False}])
 
+    def test_skips_the_folders_even_inside_a_searched_place(self):
+        self.old = self.home / ".local/share/tool-old"
+        self.new = self.home / ".local/share/tool-new"
+        self.put(".local/share/tool-old/notes.md", str(self.old))
+        self.put(".local/share/tool-new/notes.md", str(self.old))
+        self.put(".local/share/other/state", str(self.old))
+        self.assertEqual(set(self.run_search()), {".local/share/other/state"})
+
     def test_refuses_a_relative_path(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
             self.fop.main(["code/org-1/app", "--home", str(self.home), "--no-crontab"])
