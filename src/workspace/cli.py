@@ -1921,10 +1921,12 @@ def repo_sync(path):
         # Commits on local branches that no remote has, wherever they'd be pushed
         unpushed = int(lines("rev-list", "--count", "--branches", "--not", "--remotes")[0])
         behind = no_upstream = 0
-        for line in lines("for-each-ref", "--format=%(refname)\t%(upstream)\t%(upstream:track)", "refs/heads"):
-            ref, upstream, track = line.split("\t")
+        for line in lines("for-each-ref", "--format=%(HEAD)\t%(refname)\t%(upstream)\t%(upstream:track)", "refs/heads"):
+            head, ref, upstream, track = line.split("\t")
+            # Behind counts only the checked-out branch: the one a push would send
             match = re.search(r"behind (\d+)", track)
-            behind += int(match.group(1)) if match else 0
+            if head == "*" and match:
+                behind = int(match.group(1))
             # A branch with no upstream (or a deleted one) holding commits no remote has
             if (not upstream or "gone" in track) and int(lines("rev-list", "--count", ref, "--not", "--remotes")[0]):
                 no_upstream += 1
@@ -2039,9 +2041,9 @@ def cmd_status(args):
     if unsynced:
         width = max(len("Local work") - 2, *(len(r["path"]) for r in unsynced))
         print()
-        print(f"{'Local work':{width + 2}}" + "".join(f"  {label:>8}" for _, label in SYNC_COLUMNS))
+        print(f"{'Local work':{width + 2}}" + "".join(f"  {label}" for _, label in SYNC_COLUMNS))
         for r in unsynced:
-            cells = "".join(f"  {(str(r[key]) if r[key] else ''):>8}" for key, _ in SYNC_COLUMNS)
+            cells = "".join(f"  {(str(r[key]) if r[key] else ''):>{len(label)}}" for key, label in SYNC_COLUMNS)
             note = "" if r["remote"] else "  no remote"
             print(f"  {r['path']:{width}}{cells}{note}".rstrip())
             worktrees = r["worktrees"]
