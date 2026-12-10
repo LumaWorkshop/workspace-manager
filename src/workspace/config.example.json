@@ -1,4 +1,5 @@
 {
+  "schema_version": 1,
   "workspace_root": "~/Workspace",
   "dotfiles": "~/.local/share/chezmoi",
   "repos": [

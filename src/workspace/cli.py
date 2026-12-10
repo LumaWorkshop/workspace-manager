@@ -135,6 +135,66 @@ def require_config():
         )
 
 
+# The shape of each config file, so no version of the tool misreads another's (ADR-0023)
+CONFIG_SCHEMA_VERSION = 1
+LOCAL_SCHEMA_VERSION = 1
+CHANGELOG_URL = "https://github.com/LumaWorkshop/workspace-manager/blob/main/CHANGELOG.md"
+
+
+def old_config_shape(config):
+    """Keys that only older config shapes have, which this version would misread."""
+    found = [f"{section}.repos" for section in REPO_SECTIONS
+             if isinstance(config.get(section), dict) and "repos" in config[section]]
+    if isinstance(config.get("studio"), dict) and "categories" in config["studio"]:
+        found.append("studio.categories")
+    found += [f"machines.{name}.code_orgs" for name, machine in config.get("machines", {}).items()
+              if isinstance(machine, dict) and "code_orgs" in machine]
+    return found
+
+
+def check_schema_version(data, path, known, old_keys=()):
+    """Refuse a file whose shape this version can't be sure of (ADR-0023)."""
+    version = data.get("schema_version")
+    if version is None:
+        if old_keys:
+            refuse(
+                f"{path.name} is in an older shape",
+                [f"{path} has {', '.join(old_keys)}, which this version would misread",
+                 "the changelog says how to move it over"],
+                f"Update it, then add \"schema_version\": {known}. See: {CHANGELOG_URL}",
+                code=EXIT_CANNOT_RUN,
+            )
+        return
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        refuse(
+            f"{path.name} has a schema_version that isn't a whole number",
+            [f"{path} has \"schema_version\": {json.dumps(version)}; this version knows {known}"],
+            "Fix it with",
+            "workspace config edit",
+            code=EXIT_CANNOT_RUN,
+        )
+    if version > known:
+        refuse(
+            f"{path.name} was written by a newer workspace-manager",
+            [f"{path} has schema_version {version}; this version knows up to {known}"],
+            "Upgrade it with uv tool upgrade workspace-manager, then try again.",
+            code=EXIT_CANNOT_RUN,
+        )
+    if version < known:
+        refuse(
+            f"{path.name} is in an older shape",
+            [f"{path} has schema_version {version}; this version needs {known}",
+             "the changelog says how to move it over"],
+            f"See: {CHANGELOG_URL}",
+            code=EXIT_CANNOT_RUN,
+        )
+
+
+def with_schema_version(data, version):
+    """The same settings with schema_version first, as the tool writes them."""
+    return {"schema_version": version, **{k: v for k, v in data.items() if k != "schema_version"}}
+
+
 def load_config():
     require_config()
     try:
@@ -148,6 +208,7 @@ def load_config():
             "workspace config edit",
             code=EXIT_CANNOT_RUN,
         )
+    check_schema_version(config, CONFIG_FILE, CONFIG_SCHEMA_VERSION, old_config_shape(config))
     check_config(config)
     return config
 
@@ -246,11 +307,11 @@ def machine_gets_repo(machine_config, skip_dirs, section, path):
 
 
 def write_config(config):
-    """Write config back as 2-space JSON, through a symlink if config.json is one."""
+    """Write config back as 2-space JSON, with its schema_version first, through a symlink if config.json is one."""
     check_config(config)
     target = CONFIG_FILE.resolve()
     tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+    tmp.write_text(json.dumps(with_schema_version(config, CONFIG_SCHEMA_VERSION), indent=2, ensure_ascii=False) + "\n")
     os.replace(tmp, target)
 
 
@@ -485,7 +546,7 @@ def read_local_config():
     if not LOCAL_CONFIG_FILE.exists():
         return {}
     try:
-        return json.loads(LOCAL_CONFIG_FILE.read_text())
+        local = json.loads(LOCAL_CONFIG_FILE.read_text())
     except json.JSONDecodeError as e:
         refuse(
             f"{LOCAL_CONFIG_FILE.name} isn't valid JSON",
@@ -494,14 +555,16 @@ def read_local_config():
             "workspace config path",
             code=EXIT_CANNOT_RUN,
         )
+    check_schema_version(local, LOCAL_CONFIG_FILE, LOCAL_SCHEMA_VERSION)
+    return local
 
 
 def write_local_config(local):
-    """Write config.local.json back as 2-space JSON, keeping every other setting."""
+    """Write config.local.json back as 2-space JSON, with its schema_version first, keeping every other setting."""
     target = LOCAL_CONFIG_FILE.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(local, indent=2, ensure_ascii=False) + "\n")
+    tmp.write_text(json.dumps(with_schema_version(local, LOCAL_SCHEMA_VERSION), indent=2, ensure_ascii=False) + "\n")
     os.replace(tmp, target)
 
 
@@ -2125,7 +2188,11 @@ def cmd_doctor(args):
         check("config", "problem", problem,
               "Create one with: workspace config init" if not CONFIG_FILE.exists() else "Fix it with: workspace config edit")
     else:
-        check("config", "ok", tilde(CONFIG_FILE))
+        if "schema_version" not in config:
+            check("config", "warning", f"{tilde(CONFIG_FILE)} has no schema_version",
+                  f"Add \"schema_version\": {CONFIG_SCHEMA_VERSION} at the top, or let workspace add it on its next write")
+        else:
+            check("config", "ok", tilde(CONFIG_FILE))
 
     machine, problem = quietly(lambda: get_machine_name(config or {}))
     if problem:
@@ -2134,7 +2201,12 @@ def cmd_doctor(args):
         check("machine name", "problem", "none is set",
               f"Set it with: echo '{{\"machine\": \"<name>\"}}' > {shlex.quote(tilde(LOCAL_CONFIG_FILE))}")
     else:
-        check("machine name", "ok", machine)
+        local, _ = quietly(read_local_config)
+        if local and "schema_version" not in local:
+            check("machine name", "warning", f"{machine}, but {LOCAL_CONFIG_FILE.name} has no schema_version",
+                  f"Add \"schema_version\": {LOCAL_SCHEMA_VERSION} at the top of {tilde(LOCAL_CONFIG_FILE)}")
+        else:
+            check("machine name", "ok", machine)
 
     if config is None:
         for name in ("machine settings", "workspace root", "dotfiles"):

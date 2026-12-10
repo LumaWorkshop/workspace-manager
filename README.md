@@ -127,6 +127,7 @@ Config lives in `~/.config/workspace-manager/` (or `$XDG_CONFIG_HOME/workspace-m
 
 | Field | Description |
 |---|---|
+| `schema_version` | The config file's shape, currently `1`. The tool refuses a file from a newer or older shape rather than misread it, and adds this when it writes the file ([ADR-0023](docs/decisions/ADR-0023-schema-version.md)) |
 | `workspace_root` | Path to workspace root (default: `~/Workspace`) |
 | `dotfiles` | Path to your dotfiles directory, linked as `~/Workspace/dotfiles`. Leave it out and there's no link |
 | `repos` | Repos to clone, each with `url` and `path`. The path's first part is its section: `code/<org>/<name>`, `external-code/<name>`, `notebooks/<name>`, or `knowledge/<name>` |

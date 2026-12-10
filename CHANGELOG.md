@@ -4,6 +4,18 @@ Before 1.0.0, commands, flags, exit codes, config and `--json` output may change
 between minor versions. Each change that breaks something is listed here, with
 how to move over.
 
+## Unreleased
+
+### New
+
+- **`schema_version` in `config.json` and `config.local.json`.** The tool
+  refuses a file written by a newer version, or in an older shape such as
+  per-section `code.repos` lists, rather than misread it, and says what to do.
+  A file in the current shape without the field is read as version 1;
+  `workspace doctor` warns, and the tool adds it the next time it writes the
+  file. The example config starts with it
+  ([ADR-0023](docs/decisions/ADR-0023-schema-version.md)).
+
 ## 0.5.0
 
 See what needs attention at a glance: a new `workspace status`, a

@@ -290,7 +290,7 @@ class TestEndToEnd(unittest.TestCase):
             self.assertFalse((home_b / "Workspace/code/personal/app").exists())
             self.assertEqual(run(env_b, "validate")[0], 0)
             local = json.loads((cfg_b / "config.local.json").read_text())
-            self.assertEqual(local, {"machine": "b", "applied_migrations": [migration["id"]]})
+            self.assertEqual(local, {"schema_version": 1, "machine": "b", "applied_migrations": [migration["id"]]})
 
         renamed = self.remotes / "app-renamed.git"
         subprocess.run(["git", "clone", "-q", "--bare", str(self.remotes / "app.git"), str(renamed)],

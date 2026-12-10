@@ -1147,6 +1147,9 @@ class TestMessages(SafeTestCase):
              dict(valid, repos=[{"url": "u", "path": "code/p/app"}]), False, ws.EXIT_FAILED),
             ("remove without path", ["config", "remove"], valid, False, ws.EXIT_CANNOT_RUN),
             ("scan, no config", ["scan"], None, False, ws.EXIT_CANNOT_RUN),
+            ("config in an older shape", ["status"], {"code": {"repos": []}}, False, ws.EXIT_CANNOT_RUN),
+            ("config from a newer version", ["status"], {"schema_version": 99}, False, ws.EXIT_CANNOT_RUN),
+            ("schema_version not a number", ["status"], {"schema_version": "1"}, False, ws.EXIT_CANNOT_RUN),
             ("machine names an org no repo uses", ["status"],
              dict(valid, repos=[{"url": "u", "path": "code/p/app"}],
                   machines={"m": {"skip_orgs": ["typo"]}}), False, ws.EXIT_CANNOT_RUN),
@@ -1604,9 +1607,9 @@ class TestConfigAdd(ConfigFileTestCase):
         self.write(config)
         self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
         after = self.read()
-        self.assertEqual(list(after), list(config))
+        self.assertEqual(list(after), ["schema_version"] + list(config))  # the version goes first; the rest keep their order
         after["repos"] = []
-        self.assertEqual(after, config)
+        self.assertEqual(after, {"schema_version": 1, **config})
 
     def test_writes_through_a_symlinked_config(self):
         available = self.config_dir / "available"
@@ -2455,7 +2458,8 @@ class TestMigrations(MigrationsTestCase):
         with patch.object(ws, "LOCAL_CONFIG_FILE", self.config_dir / "config.local.json"):
             ws.mark_handled(["x", "y"])
             ws.mark_handled(["y", "z"])
-        self.assertEqual(self.local(), {"machine": "here", "other": 1, "applied_migrations": ["x", "y", "z"]})
+        self.assertEqual(self.local(), {"schema_version": 1, "machine": "here", "other": 1,
+                                        "applied_migrations": ["x", "y", "z"]})
 
     def test_an_unreadable_migrations_file_is_refused(self):
         (self.config_dir / "migrations.jsonl").write_text('{"id": "1", "path_from": "a"}\n')
@@ -2817,6 +2821,9 @@ class ConfigRepoGit:
 class TestDoctor(ConfigFileTestCase):
     """workspace doctor: a checklist of this machine's setup of the tool (ADR-0022)."""
 
+    def write(self, config):
+        super().write({"schema_version": 1, **config})
+
     def setUp(self):
         super().setUp()
         self.write({"workspace_root": str(self.root), "repos": [], "machines": {"m": {}}})
@@ -2969,3 +2976,93 @@ class TestDoctor(ConfigFileTestCase):
         self.doctor()
         self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.root.rglob("*")})
         self.assertFalse([c for c in self.git.calls if c[3] not in ("remote", "status", "rev-list", "ls-files", "check-ignore")])
+
+
+class TestSchemaVersion(ConfigFileTestCase):
+    """config.json and config.local.json carry a schema_version (ADR-0023)."""
+
+    def setUp(self):
+        super().setUp()
+        self.local_file = self.config_dir / "config.local.json"
+        p = patch.object(ws, "LOCAL_CONFIG_FILE", self.local_file)
+        p.start()
+        self.patches.append(p)
+
+    def status_code(self):
+        code, out, err = self.run_cli(["status"])
+        return code, err
+
+    def test_the_current_shape_without_a_version_is_read(self):
+        self.write({"workspace_root": str(self.root), "repos": []})
+        self.assertEqual(self.status_code()[0], 0)
+
+    def test_older_shapes_without_a_version_are_refused(self):
+        cases = [
+            ({"code": {"repos": [{"url": "u", "path": "code/p/app"}]}}, "code.repos"),
+            ({"studio": {"categories": ["productions"]}}, "studio.categories"),
+            ({"machines": {"m": {"code_orgs": ["org-1"]}}}, "machines.m.code_orgs"),
+        ]
+        for old, key in cases:
+            with self.subTest(key):
+                self.write({"workspace_root": str(self.root), **old})
+                code, err = self.status_code()
+                self.assertEqual(code, ws.EXIT_CANNOT_RUN)
+                self.assertTrue(err.startswith("config.json is in an older shape\n"), err)
+                self.assertIn(key, err)
+                self.assertIn(ws.CHANGELOG_URL, err)
+
+    def test_a_newer_version_is_refused(self):
+        self.write({"schema_version": 2, "workspace_root": str(self.root)})
+        code, err = self.status_code()
+        self.assertEqual(code, ws.EXIT_CANNOT_RUN)
+        self.assertIn("written by a newer workspace-manager", err)
+        self.assertIn("Upgrade it with uv tool upgrade workspace-manager", err)
+
+    def test_a_version_that_isnt_a_whole_number_is_refused(self):
+        for bad in ("1", 1.5, 0, True):
+            with self.subTest(bad):
+                self.write({"schema_version": bad, "workspace_root": str(self.root)})
+                self.assertEqual(self.status_code()[0], ws.EXIT_CANNOT_RUN)
+
+    def test_the_known_version_is_read(self):
+        self.write({"schema_version": 1, "workspace_root": str(self.root)})
+        self.assertEqual(self.status_code()[0], 0)
+
+    def test_writing_adds_the_version_first(self):
+        self.write({"workspace_root": str(self.root), "repos": []})
+        self.run_cli(["config", "add", "git@x:you/app.git", "--path", "code/personal/app"])
+        self.assertEqual(list(self.read())[0], "schema_version")
+        self.assertEqual(self.read()["schema_version"], 1)
+
+    def test_local_config_versions(self):
+        self.write({"schema_version": 1, "workspace_root": str(self.root)})
+        self.local_file.write_text('{"schema_version": 2, "machine": "m"}')
+        with patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}):
+            code, err = self.status_code()
+        self.assertEqual(code, ws.EXIT_CANNOT_RUN)
+        self.assertIn("config.local.json was written by a newer workspace-manager", err)
+        self.local_file.write_text('{"machine": "m"}')
+        ws.write_local_config(ws.read_local_config())
+        self.assertEqual(json.loads(self.local_file.read_text()), {"schema_version": 1, "machine": "m"})
+
+    def test_the_example_config_has_the_current_version(self):
+        example = json.loads((Path(ws.__file__).parent / "config.example.json").read_text())
+        self.assertEqual(list(example)[0], "schema_version")
+        self.assertEqual(example["schema_version"], ws.CONFIG_SCHEMA_VERSION)
+
+    def test_doctor_warns_about_a_missing_version(self):
+        self.write({"workspace_root": str(self.root)})
+        self.local_file.write_text('{"machine": "m"}')
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(ws.shutil, "which", return_value="/usr/bin/git"), \
+             patch.object(ws, "MOVE_LOG", self.root / "state" / "moves.jsonl"), \
+             patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}), redirect_stdout(out), redirect_stderr(err):
+            try:
+                ws.main(["doctor", "--json"])
+            except SystemExit:
+                pass
+        checks = {c["name"]: c for c in json.loads(out.getvalue())["checks"]}
+        self.assertEqual(checks["config"]["status"], "warning")
+        self.assertIn("no schema_version", checks["config"]["detail"])
+        self.assertEqual(checks["machine name"]["status"], "warning")
+
