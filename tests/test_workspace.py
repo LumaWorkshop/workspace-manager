@@ -1498,6 +1498,7 @@ class ConfigFileTestCase(SafeTestCase):
         self.write({"workspace_root": str(self.root), "repos": []})
         self.patches = [patch.object(ws, "CONFIG_DIR", self.config_dir),
                         patch.object(ws, "CONFIG_FILE", self.config_file),
+                        patch.object(ws, "LOCAL_CONFIG_FILE", self.config_dir / "config.local.json"),
                         patch.dict(os.environ, {"WORKSPACE_MACHINE": "m"})]
         for p in self.patches:
             p.start()
@@ -2201,8 +2202,8 @@ class TestMove(ConfigFileTestCase):
         code, out, err = self.run_cli(["move", "scratch/a", "scratch/b", "--json"])
         self.assertEqual((code, err), (0, ""))
         record = json.loads(out)
-        self.assertEqual(set(record), {"time", "machine", "workspace_root", "path_from", "path_to",
-                                       "path_from_abs", "path_to_abs",
+        self.assertEqual(set(record), {"created_at", "machine", "workspace_root", "path_from", "path_to",
+                                       "path_from_abs", "path_to_abs", "migration",
                                        "dry_run", "findings", "forced", "config", "remotes"})
         self.assertEqual(record, self.log()[0])
 
