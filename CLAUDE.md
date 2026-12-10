@@ -58,6 +58,8 @@ That command can't know the maintainer's org and repo names, so read the diff as
 
 Run tests: `uv run python -m unittest tests.test_workspace -v`
 
+Run the end-to-end test: `uv run python -m unittest tests.test_e2e -v`. It builds the wheel, installs it with `uv tool install` into temporary tool folders, and takes a throwaway workspace through config, init, scan, move, drift and pull against real git repos. Config, state, git's global config and the workspace root are all temporary, so it never touches the real ones. Needs `uv` and `git`; set `E2E_WHEEL` to test a wheel you've already built.
+
 Run the CLI from source: `uv run workspace <command>`
 
 Test safety architecture:
@@ -68,3 +70,9 @@ Test safety architecture:
 - `SafeTestCase.tearDown()` asserts the real project still exists after every test
 - Tests that call `cmd_init` must patch `CONFIG_DIR` and `CONFIG_FILE` to point inside a temp directory
 - Keep config paths as module globals in `cli.py` and reference them as `CONFIG_FILE` etc. at call time. If the CLI is split into modules, never `from ... import CONFIG_FILE` — the patches would miss the copy
+
+## Releasing
+
+1. On a branch: set `version` in `pyproject.toml`, run `uv lock`, and add the version's section to `CHANGELOG.md`, with breaking changes and how to move over.
+2. Run the unit tests, the end-to-end test, and `claude plugin validate .`. If a plugin skill or script changed, bump the plugin's `version` in `plugins/workspace/.claude-plugin/plugin.json`, or installed copies won't update.
+3. Open a PR. After it merges, and with the owner's yes for each: tag `v<version>` on the merge commit, push the tag, and publish a GitHub release whose notes are the changelog section, with links made absolute to the tag.
