@@ -1,6 +1,6 @@
 [project]
 name = "workspace-manager"
-version = "0.5.0"
+version = "0.6.0"
 description = "Bootstrap and maintain ~/Workspace/ across machines."
 readme = "README.md"
 license = "MIT"
