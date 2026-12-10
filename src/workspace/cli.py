@@ -1996,10 +1996,11 @@ def cmd_status(args):
     for d in directories:
         print(f"  {d['name']:20s} {d['status'].replace('missing', 'MISSING')}")
     print()
+    width = max([50] + [len(r["path"]) for r in repos])
     for r in repos:
         mode = f"  {r['mode']}" if "mode" in r else ""
         sync = f"  {describe_sync(r)}" if "remote" in r and describe_sync(r) else ""
-        print(f"  {r['path']:50s} {r['status'].replace('missing', 'MISSING')}{mode}{sync}")
+        print(f"  {r['path']:{width}}  {r['status'].replace('missing', 'MISSING')}{mode}{sync}")
     if unsynced:
         width = max(len(r["path"]) for r in unsynced)
         say()

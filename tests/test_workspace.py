@@ -2715,6 +2715,14 @@ class TestStatusSync(ConfigFileTestCase):
         self.assertIn("code/personal/lonely", summary)
         self.assertNotIn("code/personal/clean", summary)
 
+    def test_long_paths_keep_the_columns_aligned(self):
+        long = "code/personal/" + "x" * 60
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": long},
+                                                                {"url": "v", "path": "code/personal/busy"}]})
+        out, _ = self.status()
+        lines = [l for l in out.splitlines() if "code/personal/" in l]
+        self.assertEqual(len({l.index(" ok") if " ok" in l else l.index(" MISSING") for l in lines}), 1, lines)
+
     def test_no_summary_when_everything_is_pushed(self):
         self.git.repos = {str(self.root / f"code/personal/{n}"): {} for n in ("busy", "clean", "lonely")}
         _, err = self.status()
