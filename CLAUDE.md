@@ -28,6 +28,7 @@ The maintainer's machine, accounts, and workspace are not project material. Runn
 - what's in their workspace: folder and repo names from `workspace scan`, notebook titles, file names
 - temp and session paths (`/private/tmp/...`, `/var/folders/...`, scratchpad paths)
 - secrets of any kind: tokens, keys, passwords
+- their infrastructure and setup: that they self-host anything, how their servers are configured, what software and apps they run, and what permissions their tokens have. A finding from a real run is written as general guidance about the tool, never as an account of their setup
 
 **Use placeholders instead**, the ones the project already uses: `you` and `someone` for owners, `personal`, `org-1`, and `org-2` for orgs, `macbook-personal` and `macbook-work` for machines, `~/Workspace` for the workspace root, `/Users/you` when an absolute path is unavoidable, and `example.com` for hosts.
 
@@ -39,7 +40,9 @@ The maintainer's machine, accounts, and workspace are not project material. Runn
 git diff --cached | grep -n -i -E "$HOME|$USER|$(hostname -s)"
 ```
 
-That command can't know the maintainer's org and repo names, so read the diff as well. If anything matches, fix it before committing. If something already pushed is affected, stop and tell the maintainer rather than rewriting history.
+That command can't know the maintainer's org and repo names, or recognise a description of their setup, so read the diff as well. If anything matches, fix it before committing.
+
+**If something already pushed is affected, stop and tell the maintainer, and do nothing else.** Don't close pull requests, open replacements, delete branches, or rewrite history to cover it: each of those leaves its own visible trace, and GitHub keeps every pull request's commits regardless. Say what was exposed and where, and let the maintainer choose. Removing a pull request's commits from GitHub takes a request to GitHub Support.
 
 ## Project structure
 
