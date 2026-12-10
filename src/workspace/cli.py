@@ -2025,13 +2025,15 @@ def cmd_doctor(args):
                        "problem": problem, "fix": fix})
 
     def quietly(fn):
-        """Run fn, turning a refusal into (None, its first line) instead of exiting."""
+        """Run fn, turning a refusal into (None, its heading and first detail) instead of exiting."""
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
                 return fn(), None
         except SystemExit:
-            return None, (err.getvalue().strip().splitlines() or ["it couldn't run"])[0]
+            lines = err.getvalue().strip().splitlines() or ["it couldn't run"]
+            detail = lines[1].strip() if len(lines) > 1 and lines[1].startswith("  ") else ""
+            return None, lines[0] + (f" ({detail})" if detail else "")
 
     def git(*args):
         result = subprocess.run(["git", "-C", str(CONFIG_DIR), *args], capture_output=True, text=True)
