@@ -60,15 +60,15 @@ config repo:     code/personal/workspace-config
 repos:           64: 41 fine, 22 with local work, 1 missing
 folders:         all 6 present
 
-Missing, clone with workspace init
-  code/org-1/new-tool
+MISSING
+code/org-1/new-tool  Clone with: workspace init
 
-Local work                         changed  unpushed  behind  stash  branches
-  code/org-1/app                         2         3       1
-    worktree  ../app-feature  (feature)  11 changed
-  code/org-1/infra                                 5                1         2
-    7 worktrees in .claude/worktrees/, all clean
-  notebooks/research                    11
+LOCAL WORK          CHANGED  UNPUSHED  BEHIND  STASH  BRANCHES
+code/org-1/app            2         3       1
+  worktree  ../app-feature  (feature)  11 changed
+code/org-1/infra                    5              1         2
+  7 worktrees in .claude/worktrees/, all clean
+notebooks/research       11
 
 1 change from other machines is waiting. See them with: workspace migrate --dry-run
 ```
@@ -84,7 +84,8 @@ folders:         all 6 present
 - **A header of labelled lines, values aligned:** machine, workspace root, the
   config repo or folder, the repo counts, and the top-level folders, named only
   when one is missing or skipped.
-- **Missing repos** come first, with the command that clones them.
+- **Missing repos** come first, with the command that clones them. Table
+  headings are uppercase, like other command-line tools' tables.
 - **Local work** is a table of full paths, sorted by path, with one column per
   count and blanks for zero. The name column is as wide as the longest path.
   Full paths, not a tree, so every line can be pasted into a command.

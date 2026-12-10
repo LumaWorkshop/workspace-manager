@@ -1894,8 +1894,8 @@ def cmd_validate(args):
 
 
 SYNC_WORKERS = 8
-SYNC_COLUMNS = [("uncommitted", "changed"), ("unpushed", "unpushed"), ("behind", "behind"),
-                ("stashes", "stash"), ("no_upstream", "branches")]
+SYNC_COLUMNS = [("uncommitted", "CHANGED"), ("unpushed", "UNPUSHED"), ("behind", "BEHIND"),
+                ("stashes", "STASH"), ("no_upstream", "BRANCHES")]
 
 
 def tilde(path):
@@ -2038,33 +2038,34 @@ def cmd_status(args):
         print(f"{label + ':':{label_width}}  {value}")
 
     if missing:
+        width = max(len("MISSING"), *(len(r["path"]) for r in missing))
         print()
-        print("Missing, clone with workspace init")
+        print("MISSING")
         for r in missing:
-            print(f"  {r['path']}")
+            print(f"{r['path']:{width}}  Clone with: workspace init")
 
     if unsynced:
-        width = max(len("Local work") - 2, *(len(r["path"]) for r in unsynced))
+        width = max(len("LOCAL WORK"), *(len(r["path"]) for r in unsynced))
         print()
-        print(f"{'Local work':{width + 2}}" + "".join(f"  {label}" for _, label in SYNC_COLUMNS))
+        print(f"{'LOCAL WORK':{width}}" + "".join(f"  {label}" for _, label in SYNC_COLUMNS))
         for r in unsynced:
             cells = "".join(f"  {(str(r[key]) if r[key] else ''):>{len(label)}}" for key, label in SYNC_COLUMNS)
             note = "" if r["remote"] else "  no remote"
-            print(f"  {r['path']:{width}}{cells}{note}".rstrip())
+            print(f"{r['path']:{width}}{cells}{note}".rstrip())
             worktrees = r["worktrees"]
             if worktrees and not any(wt["stale"] or wt["uncommitted"] for wt in worktrees):
                 parents = {str(Path(wt["path"]).parent) for wt in worktrees}
                 where = f" in {tilde_or_relative(parents.pop(), workspace_root / r['path'])}/" if len(parents) == 1 else ""
-                print(f"    {count(len(worktrees), 'worktree')}{where}, all clean")
+                print(f"  {count(len(worktrees), 'worktree')}{where}, all clean")
             else:
                 for wt in worktrees:
                     where = tilde_or_relative(wt["path"], workspace_root / r["path"])
                     branch = f"  ({wt['branch']})" if wt["branch"] else ""
                     if wt["stale"]:
-                        print(f"    worktree  {where}{branch}  stale: its folder is gone. Clean up with: "
+                        print(f"  worktree  {where}{branch}  stale: its folder is gone. Clean up with: "
                               f"git -C {r['path']} worktree prune")
                     elif wt["uncommitted"]:
-                        print(f"    worktree  {where}{branch}  {wt['uncommitted']} changed")
+                        print(f"  worktree  {where}{branch}  {wt['uncommitted']} changed")
 
     if waiting:
         print()
