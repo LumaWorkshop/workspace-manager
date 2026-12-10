@@ -4,7 +4,9 @@ Before 1.0.0, commands, flags, exit codes, config and `--json` output may change
 between minor versions. Each change that breaks something is listed here, with
 how to move over.
 
-## Unreleased
+## 0.4.0
+
+Moves and URL changes now reach your other machines through the config repo.
 
 ### Breaking changes
 
