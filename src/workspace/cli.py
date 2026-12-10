@@ -353,8 +353,7 @@ def say_drift_fixes(config, workspace_root, moved, remote_changed):
     for path, url, origin in remote_changed:
         say()
         say(f"If {path} moved on its host, record its new URL with:")
-        say(f"  workspace config remove {path}")
-        say(f"  {add_command(repos[path], url=origin)}")
+        say(f"  workspace config set-url {path} {origin}")
         say("If its origin is wrong instead, reset it with:")
         say(f"  git -C {workspace_root / path} remote set-url origin {url}")
 
@@ -531,8 +530,10 @@ def read_migrations():
             continue
         try:
             migration = json.loads(line)
-            if not all(isinstance(migration.get(k), str) for k in ("id", "path_from", "path_to")):
-                raise ValueError("needs id, path_from and path_to")
+            needs = {"move": ("id", "path_from", "path_to"),
+                     "url": ("id", "path", "url_from", "url_to")}.get(migration.get("kind", "move"), ("id",))
+            if not all(isinstance(migration.get(k), str) for k in needs):
+                raise ValueError(f"needs {', '.join(needs)}")
         except ValueError as e:
             refuse(
                 f"{path.name} has a line it can't read",
@@ -561,14 +562,13 @@ def pending_migrations():
     return [m for m in read_migrations() if m["id"] not in handled]
 
 
-def record_migration(path_from, path_to, machine):
-    """Append a move to migrations.jsonl, so other machines can replay it."""
+def record_migration(change, machine):
+    """Append a change to migrations.jsonl, so other machines can replay it."""
     migration = {
         "id": new_migration_id(),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "machine": machine,
-        "path_from": path_from,
-        "path_to": path_to,
+        **change,
     }
     with open(migrations_file(), "a") as f:
         f.write(json.dumps(migration) + "\n")
@@ -580,12 +580,22 @@ def record_migration(path_from, path_to, machine):
     return migration
 
 
+def say_push_commands(message):
+    """The commands that share recorded migrations with the other machines."""
+    config_dir = shlex.quote(str(CONFIG_DIR))
+    say()
+    say("Your other machines replay it once the config repo is pushed:")
+    say(f"  git -C {config_dir} add -A")
+    say(f"  git -C {config_dir} commit -m {shlex.quote(message)}")
+    say(f"  git -C {config_dir} push")
+
+
 def say_pending_migrations():
     """Point out moves from other machines that this one hasn't replayed yet."""
     pending = pending_migrations()
     if pending:
         say()
-        say(f"{count(len(pending), 'move')} from other machines {'is' if len(pending) == 1 else 'are'} waiting. See them with:")
+        say(f"{count(len(pending), 'change')} from other machines {'is' if len(pending) == 1 else 'are'} waiting. See them with:")
         say("  workspace migrate --dry-run")
 
 
@@ -755,8 +765,18 @@ def cmd_config(args):
             code=EXIT_CANNOT_RUN,
         )
 
+    if args.value is not None and args.config_action != "set-url":
+        refuse(
+            f"config {args.config_action} takes one argument, not two",
+            lead="See usage with",
+            command="workspace config --help",
+            code=EXIT_CANNOT_RUN,
+        )
+
     if args.config_action == "add":
         config_add(args)
+    elif args.config_action == "set-url":
+        config_set_url(args)
     elif args.config_action == "remove":
         config_remove(args)
     elif args.config_action == "init":
@@ -982,6 +1002,77 @@ def config_add(args):
     else:
         say("Clone it with:")
         say("  workspace init")
+
+
+def config_set_url(args):
+    """Change a repo's URL in config and in its clone, and record it for the other machines (ADR-0020)."""
+    path = (args.target or "").rstrip("/")
+    url = args.value
+    if not path or not url:
+        refuse(
+            "set-url needs a repo's path and its new URL",
+            lead="Change one with",
+            command="workspace config set-url <path> <url>",
+            code=EXIT_CANNOT_RUN,
+        )
+    config = load_config()
+    workspace_root = get_workspace_root(config)
+    repo = next((r for _, r in configured_repos(config) if r["path"].rstrip("/") == path), None)
+    if repo is None:
+        refuse(
+            f"No repo in config at {path}",
+            lead="See configured repos with",
+            command="workspace status",
+            code=EXIT_CANNOT_RUN,
+        )
+    old = repo["url"]
+    if same_url(old, url):
+        say("Repo URL unchanged")
+        say(f"  url       {old}")
+        return
+
+    clone = workspace_root / path
+    origin = origin_url(clone) if (clone / ".git").exists() else None
+    if origin and not same_url(origin, old) and not same_url(origin, url):
+        refuse(
+            f"{path}'s origin isn't the URL config has",
+            [f"origin is {origin}", f"config has {old}"],
+            "Check which is right with workspace validate, and fix the origin first.",
+        )
+
+    new = copy.deepcopy(config)
+    next(r for r in new["repos"] if r["path"].rstrip("/") == path)["url"] = url
+    write_config(new)
+
+    origin_set = False
+    if origin and not same_url(origin, url):
+        result = subprocess.run(["git", "-C", str(clone), "remote", "set-url", "origin", url],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            refuse(f"Config has the new URL, but the origin of {path} couldn't be set", [result.stderr.strip()])
+        origin_set = True
+
+    migration = None
+    if config_is_repo():
+        try:
+            migration = record_migration({"kind": "url", "path": path, "url_from": old, "url_to": url},
+                                         get_machine_name(config))
+            mark_handled([migration["id"]])
+        except OSError as e:
+            refuse(f"Couldn't record the change in {migrations_file()}", [str(e)])
+
+    say("Repo URL changed")
+    say(f"  from      {old}")
+    say(f"  to        {url}")
+    if origin_set:
+        say(f"  origin    set in {path}")
+    elif origin:
+        say(f"  origin    {path} already had it")
+    else:
+        say(f"  origin    no clone at {path} on this machine")
+    if migration:
+        say(f"  shared    {migration['id']} in {migrations_file()}")
+        say_push_commands(f"Change the URL of {path}")
 
 
 def config_remove(args):
@@ -1347,8 +1438,8 @@ def cmd_move(args):
         "remotes": [],
         "migration": None,
     }
-    replaying = next((m for m in pending_migrations()
-                      if m["path_from"] == source_rel and m["path_to"] == dest_rel), None)
+    replaying = next((m for m in pending_migrations() if migration_kind(m) == "move"
+                      and m["path_from"] == source_rel and m["path_to"] == dest_rel), None)
     move_command = f"workspace move {source_rel} {dest_rel}" + (" --force" if findings else "")
 
     def finding_lines():
@@ -1420,7 +1511,8 @@ def cmd_move(args):
             mark_handled([replaying["id"]])
             record["migration"] = replaying["id"]
         elif config_is_repo():
-            migration = record_migration(source_rel, dest_rel, record["machine"])
+            migration = record_migration({"kind": "move", "path_from": source_rel, "path_to": dest_rel},
+                                         record["machine"])
             mark_handled([migration["id"]])
             record["migration"] = migration["id"]
     except OSError as e:
@@ -1459,41 +1551,78 @@ def cmd_move(args):
         say("Undo it with:")
         say(f"  workspace move {dest_rel} {source_rel}" + (" --force" if findings else ""))
         if record["migration"] and not replaying:
-            config_dir = shlex.quote(str(CONFIG_DIR))
-            say()
-            say("Your other machines replay it once the config repo is pushed:")
-            say(f"  git -C {config_dir} add -A")
-            say(f"  git -C {config_dir} commit -m {shlex.quote(f'Move {source_rel} to {dest_rel}')}")
-            say(f"  git -C {config_dir} push")
+            say_push_commands(f"Move {source_rel} to {dest_rel}")
     if not (logged and remotes_ok and shared_ok):
         sys.exit(EXIT_FAILED)
 
 
-def migration_states(migrations, workspace_root):
-    """Each migration's state on this disk, as if the earlier ones had been replayed."""
-    replayed = []  # (path_from, path_to) of earlier migrations, treated as done
+def migration_kind(migration):
+    """A migration's kind. Lines written before kinds existed are moves."""
+    return migration.get("kind", "move")
 
-    def exists(rel):
+
+def migration_states(migrations, workspace_root):
+    """Each migration's state here, as if the earlier ones had been replayed.
+
+    move: pending, done, not-here or conflict, from what's on the disk.
+    url: pending, done, not-here or conflict, from the clone's origin.
+    Any other kind is unknown.
+    """
+    replayed = []  # (path_from, path_to) of earlier pending moves, treated as done
+    origins = {}   # path -> origin, for earlier pending URL changes, treated as done
+
+    def current(rel):
+        """Where rel is on this disk now, or None if an earlier move took it away."""
         for path_from, path_to in reversed(replayed):
             if rel == path_to or rel.startswith(path_to + "/"):
                 rel = path_from + rel[len(path_to):]
             elif rel == path_from or rel.startswith(path_from + "/"):
-                return False
-        return (workspace_root / rel).exists() or (workspace_root / rel).is_symlink()
+                return None
+        return rel
+
+    def exists(rel):
+        rel = current(rel)
+        return rel is not None and ((workspace_root / rel).exists() or (workspace_root / rel).is_symlink())
 
     states = []
     for m in migrations:
-        here, there = exists(m["path_from"]), exists(m["path_to"])
-        state = {(True, False): "pending", (False, True): "done",
-                 (False, False): "not-here", (True, True): "conflict"}[(here, there)]
-        if state == "pending":
-            replayed.append((m["path_from"], m["path_to"]))
+        kind = migration_kind(m)
+        if kind == "move":
+            here, there = exists(m["path_from"]), exists(m["path_to"])
+            state = {(True, False): "pending", (False, True): "done",
+                     (False, False): "not-here", (True, True): "conflict"}[(here, there)]
+            if state == "pending":
+                replayed.append((m["path_from"], m["path_to"]))
+        elif kind == "url":
+            rel = current(m["path"])
+            clone = workspace_root / rel if rel is not None else None
+            if clone is None or not (clone / ".git").exists():
+                state = "not-here"
+            else:
+                origin = origins.get(m["path"]) or origin_url(clone)
+                if origin and same_url(origin, m["url_from"]):
+                    state = "pending"
+                    origins[m["path"]] = m["url_to"]
+                elif origin and same_url(origin, m["url_to"]):
+                    state = "done"
+                else:
+                    state = "conflict"
+        else:
+            state = "unknown"
         states.append(state)
     return states
 
 
+def describe_migration(m):
+    if migration_kind(m) == "url":
+        return f"{m['path']}: {m['url_from']} -> {m['url_to']}"
+    if migration_kind(m) == "move":
+        return f"{m['path_from']} -> {m['path_to']}"
+    return f"a {migration_kind(m)!r} change"
+
+
 def cmd_migrate(args):
-    """Replay moves made on other machines, in order, through workspace move (ADR-0019)."""
+    """Replay moves and URL changes made on other machines, in order (ADR-0019, ADR-0020)."""
     config = load_config()
     workspace_root = Path(os.path.normpath(get_workspace_root(config)))
     pending = pending_migrations()
@@ -1502,23 +1631,26 @@ def cmd_migrate(args):
     if args.dry_run:
         for m, state in zip(pending, migration_states(pending, workspace_root)):
             entry = {**m, "state": state}
-            source = workspace_root / m["path_from"]
-            if state == "pending" and source.exists():
-                entry["findings"] = find_move_problems(source, workspace_root, workspace_root / m["path_to"])
+            if migration_kind(m) == "move" and state == "pending":
+                source = workspace_root / m["path_from"]
+                if source.exists():
+                    entry["findings"] = find_move_problems(source, workspace_root, workspace_root / m["path_to"])
             results.append(entry)
         if args.json:
             print(json.dumps({"migrations": results}, indent=2))
             return
         if not results:
-            say("This machine is caught up: no moves from other machines are waiting")
+            say("This machine is caught up: nothing from other machines is waiting")
             return
         say("Would replay")
-        words = {"pending": "move", "done": "already done", "not-here": "doesn't apply here",
-                 "conflict": "conflict: both exist"}
+        words = {("move", "pending"): "move", ("url", "pending"): "set origin",
+                 "done": "already done", "not-here": "doesn't apply here",
+                 "conflict": "conflict", "unknown": "unknown kind"}
         for entry in results:
+            word = words.get((migration_kind(entry), entry["state"])) or words[entry["state"]]
             findings = entry.get("findings")
             note = f" ({count(len(findings), 'finding')})" if findings else ""
-            say(f"  {words[entry['state']]:20} {entry['path_from']} -> {entry['path_to']}{note}")
+            say(f"  {word:20} {describe_migration(entry)}{note}")
         say()
         say("Replay them with:")
         say("  workspace migrate")
@@ -1526,17 +1658,42 @@ def cmd_migrate(args):
 
     for m in pending:
         state = migration_states([m], workspace_root)[0]
-        source, dest = workspace_root / m["path_from"], workspace_root / m["path_to"]
+        kind = migration_kind(m)
         if state in ("done", "not-here"):
             mark_handled([m["id"]])
             results.append({**m, "state": state})
-            say(f"  {'already done' if state == 'done' else 'not here':12} {m['path_from']} -> {m['path_to']}")
+            say(f"  {'already done' if state == 'done' else 'not here':12} {describe_migration(m)}")
             continue
+        if state == "unknown":
+            refuse(
+                f"Can't replay a {kind!r} change",
+                [f"migration {m['id']} is a kind this version of workspace doesn't know",
+                 "later changes wait, because they may depend on this one"],
+                "Upgrade with uv tool upgrade workspace-manager, then run workspace migrate again.",
+            )
+        if kind == "url":
+            clone = workspace_root / m["path"]
+            if state == "conflict":
+                refuse(
+                    f"Can't replay the URL change for {m['path']}",
+                    [f"its origin is {origin_url(clone)}, which is neither {m['url_from']} nor {m['url_to']}",
+                     "later changes wait, because they may depend on this one"],
+                    "Check which URL is right with workspace validate, fix the origin, then run workspace migrate again.",
+                )
+            result = subprocess.run(["git", "-C", str(clone), "remote", "set-url", "origin", m["url_to"]],
+                                    capture_output=True, text=True)
+            if result.returncode != 0:
+                refuse(f"Couldn't set the origin of {m['path']}", [result.stderr.strip()])
+            mark_handled([m["id"]])
+            results.append({**m, "state": "changed"})
+            say(f"  {'set origin':12} {describe_migration(m)}")
+            continue
+        source, dest = workspace_root / m["path_from"], workspace_root / m["path_to"]
         if state == "conflict":
             refuse(
                 f"Can't replay the move of {m['path_from']} to {m['path_to']}",
                 [f"both exist on this machine, and workspace move never merges folders",
-                 f"later moves wait, because they may depend on this one"],
+                 f"later changes wait, because they may depend on this one"],
                 "Move one of them aside with workspace move, then run workspace migrate again.",
             )
         findings = find_move_problems(source, workspace_root, dest)
@@ -1544,7 +1701,7 @@ def cmd_migrate(args):
             refuse(
                 f"Replaying the move of {m['path_from']} would break things that remember its path",
                 [f"{f['kind']:14} {f['path']}: {f['detail']}" for f in findings[:MOVE_REPORT_LIMIT]]
-                + ["later moves wait, because they may depend on this one"],
+                + ["later changes wait, because they may depend on this one"],
                 "See them with workspace move --dry-run, then replay it, accepting them, with",
                 f"workspace move {m['path_from']} {m['path_to']} --force",
             )
@@ -1555,9 +1712,9 @@ def cmd_migrate(args):
     if args.json:
         print(json.dumps({"migrations": results}, indent=2))
     elif not pending:
-        say("This machine is caught up: no moves from other machines are waiting")
+        say("This machine is caught up: nothing from other machines is waiting")
     else:
-        say(f"Caught up: {count(len(pending), 'move')} handled")
+        say(f"Caught up: {count(len(pending), 'change')} handled")
 
 
 def cmd_pull(args):
@@ -1807,7 +1964,7 @@ CONFIGURATION
 
 REORGANIZE
   move                Move a folder in the workspace, safely
-  migrate             Replay moves made on your other machines
+  migrate             Replay moves and URL changes from your other machines
 
 GETTING STARTED
   init                Create the directory tree and clone repos
@@ -1860,7 +2017,7 @@ EXIT CODES
 Manage the config — where your repos, orgs, and machines are defined.
 
 USAGE
-  workspace config [<action>] [<url>|<path>] [flags]
+  workspace config [<action>] [<url>|<path>] [<url>] [flags]
 
 CREATE A CONFIG
   init                Copy the example template
@@ -1875,6 +2032,8 @@ VIEW AND EDIT
 REPOS
   add <url>           Add a repo, inferring its path when it can
   remove <path>       Remove a repo from the config; files on disk are kept
+  set-url <path> <url>
+                      Change a repo's URL, in config and in its clone
 
 FLAGS
   --path <path>       For add: where the repo goes, such as code/personal/my-app
@@ -1887,6 +2046,7 @@ EXAMPLES
   $ workspace config edit
   $ workspace config add git@github.com:you/my-app.git --path code/personal/my-app
   $ workspace config add https://github.com/someone/some-library.git --mode read
+  $ workspace config set-url code/personal/my-app git@github.com:you/better-app.git
 
 NOTES
   Config lives in ~/.config/workspace-manager, or under $XDG_CONFIG_HOME if set.
@@ -1898,8 +2058,12 @@ NOTES
   Without --path, add uses the path of a matching clone already in the
   workspace, or external-code/<name> when --mode is given.
   Adding an external repo that's already cloned sets its remotes for its mode.
-  add and remove rewrite config.json as 2-space JSON, through the symlink if
-  config.json is one.
+  set-url keeps the repo's path, mode and upstream, and sets its clone's
+  origin. It never changes the repo on its host; rename or transfer it there
+  first. With a config repo, it records the change in migrations.jsonl, so
+  your other machines update their clones with workspace migrate.
+  add, remove and set-url rewrite config.json as 2-space JSON, through the
+  symlink if config.json is one.
 
 EXIT CODES
   0 fine, including a repo already added or already absent
@@ -2049,7 +2213,7 @@ EXIT CODES
   2 bad usage, a path outside the workspace, or no usable config
 """,
     "migrate": """\
-Replay moves made on your other machines, in order.
+Replay moves and URL changes made on your other machines, in order.
 
 USAGE
   workspace migrate [--dry-run] [--json]
@@ -2068,6 +2232,8 @@ NOTES
   config repo. After pulling it, this replays the ones this machine hasn't
   handled, checking the disk for each: it moves what's still at the old path,
   records what's already moved or was never here, and stops at a conflict.
+  URL changes from workspace config set-url are replayed the same way, by
+  checking each clone's origin.
   Each move is a workspace move, with its checks. One with findings stops the
   replay and prints the command to run it with --force. Later moves wait,
   because they may depend on it.
@@ -2099,7 +2265,7 @@ EXIT CODES
 USAGE = {
     None: "workspace <command> [args]",
     "init": "workspace init [--dry-run]",
-    "config": "workspace config [<action>] [<url>|<path>] [flags]",
+    "config": "workspace config [<action>] [<url>|<path>] [<url>] [flags]",
     "status": "workspace status [--json]",
     "pull": "workspace pull [<section>]",
     "validate": "workspace validate [--json]",
@@ -2157,10 +2323,11 @@ def build_parser():
         "config_action",
         nargs="?",
         default="show",
-        choices=["init", "show", "edit", "path", "clone", "download", "add", "remove"],
+        choices=["init", "show", "edit", "path", "clone", "download", "add", "remove", "set-url"],
         metavar="<action>",
     )
     config_parser.add_argument("target", nargs="?", metavar="<url>|<path>")
+    config_parser.add_argument("value", nargs="?", metavar="<url>")
     config_parser.add_argument("--path", metavar="<path>")
     config_parser.add_argument("--mode", choices=EXTERNAL_MODES, metavar="<mode>")
     config_parser.add_argument("--upstream", metavar="<url>")
