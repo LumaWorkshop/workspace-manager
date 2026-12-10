@@ -2,9 +2,11 @@
 
 Design decisions that are worth revisiting as the workspace evolves.
 
-## Does experiments earn its keep as a separate directory?
+## ~~Does experiments earn its keep as a separate directory?~~ — answered: no
 
-`experiments/` currently lives alongside orgs as a peer under `code/`. But experiments usually belong to a specific context — a personal side project, a proof-of-concept for a client. Should experiments just start in `personal/` (or the relevant org) and get deleted when they die?
+> **Answered:** `experiments/` was removed from the layout and the example config. An experiment starts in `scratch/` ([ADR-0011](decisions/ADR-0011-scratch.md)) when it's throwaway, or in the org it belongs to when it might last. The original question is kept below.
+
+`experiments/` used to live alongside orgs as a peer under `code/`. But experiments usually belong to a specific context — a personal side project, a proof-of-concept for a client. Should experiments just start in `personal/` (or the relevant org) and get deleted when they die?
 
 Arguments for keeping `experiments/`:
 - Clear signal that nothing here is permanent
@@ -16,7 +18,7 @@ Arguments against:
 - Adds a grouping that doesn't map to an AI context boundary
 - Most experiments are personal anyway
 
-## ~~Should third-party be one bucket?~~ — proposed answer in ADR-0005
+## ~~Should third-party be one bucket?~~ — decided in ADR-0005
 
 > **Decided:** [ADR-0005](decisions/ADR-0005-external-code.md) (provisional) moves other people's code out of `code/` into a flat top-level `external-code/`, with `read`, `contrib`, and `use` modes in config instead of separate folders. Forks pushed under a work identity stay in `external-code/` with a per-repo identity; ADR-0005's *Revisit When* says what would move them under `code/<org>/` instead.
 

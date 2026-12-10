@@ -76,6 +76,11 @@ it doesn't exist. To be sure a failure means "private" and not "unreachable",
 run the same command against a repo you know is public on that host. The check
 needs no token, and it tests what matters, rather than a field a tool reports.
 
+**When the server requires signing in to view anything,** which a Forgejo or
+Gitea server can be set to, the anonymous check above fails for public and
+private repos alike. There, check visibility in the web page, or with a tool
+that shows it.
+
 ### Don't confuse
 
 `forgejo forgejo-cli actions …`, in Forgejo's admin docs, is a server-side

@@ -193,16 +193,25 @@ no outward command ran.
 
 ## Later, separately
 
+- **`workspace move` writes the `external-code/` guard.** Moving the first repo
+  into a new `external-code/` sets its remotes, but only `init` writes the guard
+  `CLAUDE.md` there. `move` should write it too, as `init` does.
+- **`status` recognises work that's already upstream under other commit IDs.**
+  A branch squash-merged into `main`, or rewritten, has commits no remote has
+  by ID but whose changes are all upstream, so `status` counts them as
+  unpushed. Comparing patch contents (`git cherry`) would tell them apart, at
+  some cost in speed, so perhaps only for branches with no upstream.
 - **Other machines pick up moves made elsewhere.** A move updates the shared
   config, but each machine's clones, venvs and agent state are its own, so the
   move has to be re-run on each machine, with its own checks and repairs, and
   never automatically. Two steps:
-  1. **Soon: `init` and `pull` point out moved repos.** After pulling the
-     config, a clone still at its old path is already reported by `validate`
-     ([ADR-0014](../decisions/ADR-0014-drift-checks.md)), with the
-     `workspace move` that fixes it. `init` and `pull` should say so too, so a
-     machine notices the first time it's used. This covers repos in config,
-     which is most moves.
+  1. **Partly done: `init` and `pull` point out what's waiting.** They, and
+     `status`, already say when changes from other machines are waiting
+     ([ADR-0019](../decisions/ADR-0019-move-migrations.md)). What's left: a
+     clone still at its old path after a move **made without** migrations,
+     which only `validate` reports today
+     ([ADR-0014](../decisions/ADR-0014-drift-checks.md)). `init` and `pull`
+     should say so too.
   2. **Done: move migrations in the config repo,** built as
      [ADR-0019](../decisions/ADR-0019-move-migrations.md), for folders that aren't
      repos in config, such as studio folders or notebooks with no remote. Each
