@@ -2003,8 +2003,8 @@ class TestEnsureExternal(SafeTestCase):
             self.assertIn("push to origin disabled", err.getvalue())
 
 
-class TestMove(ConfigFileTestCase):
-    """workspace move: rename only, refuse on findings until --force, log every move (ADR-0012)."""
+class MoveTestCase(ConfigFileTestCase):
+    """Helpers for workspace move tests: folders to move, and the move log."""
 
     def make(self, path, files=()):
         folder = self.root / path
@@ -2024,6 +2024,10 @@ class TestMove(ConfigFileTestCase):
         log_patch = patch.object(ws, "MOVE_LOG", self.root / "state" / "moves.jsonl")
         log_patch.start()
         self.patches.append(log_patch)
+
+
+class TestMove(MoveTestCase):
+    """workspace move: rename only, refuse on findings until --force, log every move (ADR-0012)."""
 
     def test_moves_and_logs(self):
         self.make("notebooks/a", [("notes.md", "hi")])
@@ -2230,7 +2234,7 @@ class TestMove(ConfigFileTestCase):
                         self.assertTrue(lines[i + 1].startswith("  workspace "), err)
 
 
-class TestMoveMarkers(TestMove):
+class TestMoveMarkers(MoveTestCase):
     """Known ways a move breaks, found from marker files and git's config (ADR-0018)."""
 
     def kinds(self, src, dst, rules=()):
@@ -2297,8 +2301,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestMigrations(TestMove):
-    """Moves shared between machines through the config repo (ADR-0019)."""
+class MigrationsTestCase(MoveTestCase):
+    """Helpers for migration tests: a config repo, its migrations, and config.local.json."""
 
     def setUp(self):
         super().setUp()
@@ -2319,6 +2323,10 @@ class TestMigrations(TestMove):
             lines.append(json.dumps({"id": f"0190000{i}-0000-7000-8000-000000000000", "created_at": "2026-01-01T00:00:00Z",
                                      "machine": "elsewhere", "path_from": a, "path_to": b}))
         (self.config_dir / "migrations.jsonl").write_text("\n".join(lines) + "\n")
+
+
+class TestMigrations(MigrationsTestCase):
+    """Moves shared between machines through the config repo (ADR-0019)."""
 
     def test_a_move_is_recorded_for_the_other_machines(self):
         self.make("scratch/a")
@@ -2462,7 +2470,7 @@ class TestMigrations(TestMove):
         self.assertLess(first, second)
 
 
-class TestSetUrl(TestMigrations):
+class TestSetUrl(MigrationsTestCase):
     """workspace config set-url, and replaying URL changes on other machines (ADR-0020)."""
 
     OLD, NEW = "git@x:org-1/app.git", "git@x:org-1/better-app.git"
