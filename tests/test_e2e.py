@@ -264,11 +264,30 @@ class TestEndToEnd(unittest.TestCase):
             local = json.loads((cfg_b / "config.local.json").read_text())
             self.assertEqual(local, {"machine": "b", "applied_migrations": [migration["id"]]})
 
+        renamed = self.remotes / "app-renamed.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.remotes / "app.git"), str(renamed)],
+                       env=self.env, check=True, capture_output=True)
+        with self.subTest("a URL change on machine A reaches machine B's clone"):
+            code, _, err = run(env_a, "config", "set-url", "code/org-2/app", f"file://{renamed}")
+            self.assertEqual(code, 0, err)
+            origin_a = git_in(env_a, home_a / "Workspace/code/org-2/app", "remote", "get-url", "origin").stdout.strip()
+            self.assertEqual(origin_a, f"file://{renamed}")
+            git_in(env_a, cfg_a, "add", "-A")
+            git_in(env_a, cfg_a, "commit", "-qm", "Rename app")
+            git_in(env_a, cfg_a, "push", "-q", "origin", "HEAD")
+            git_in(env_b, cfg_b, "pull", "-q")
+            code, _, err = run(env_b, "migrate")
+            self.assertEqual(code, 0, err)
+            origin_b = git_in(env_b, home_b / "Workspace/code/org-2/app", "remote", "get-url", "origin").stdout.strip()
+            self.assertEqual(origin_b, f"file://{renamed}")
+            self.assertEqual(run(env_b, "validate")[0], 0)
+            self.assertEqual(run(env_b, "pull")[0], 0)
+
         with self.subTest("replaying again changes nothing, and adds no migration"):
             code, _, err = run(env_b, "migrate")
             self.assertEqual(code, 0)
             self.assertIn("caught up", err)
-            self.assertEqual(len((cfg_b / "migrations.jsonl").read_text().splitlines()), 1)
+            self.assertEqual(len((cfg_b / "migrations.jsonl").read_text().splitlines()), 2)
             self.assertEqual(git_in(env_b, cfg_b, "status", "--porcelain").stdout, "")
 
 if __name__ == "__main__":

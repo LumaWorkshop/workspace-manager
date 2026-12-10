@@ -215,11 +215,12 @@ person uses may need the same.
 A transfer or rename on GitHub, Forgejo or another host follows the host
 guardrail: show the exact command, such as `gh repo rename <new-name> --repo
 <owner>/<repo>`, and wait for a yes. After it:
-- `git remote set-url origin <new URL>` in the clone.
-- Record the new URL in config: `workspace config remove <path>`, then
-  `workspace config add <new URL> --path <path>`.
+- `workspace config set-url <path> <new URL>`. It updates config and the
+  clone's `origin`, keeps the repo's mode and upstream, and records the change
+  so the other machines' clones follow with `workspace migrate`.
 - `workspace validate`. Its "Remote changed" check confirms clone and config
   agree.
+- Offer to push the config repo, as in step 7.
 
 **Mirrors:** most people don't have any, so don't ask by default. Only when the
 person has mentioned one, or the repo's git config shows a second push target,
