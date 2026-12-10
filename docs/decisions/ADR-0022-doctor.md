@@ -43,10 +43,39 @@ people to run when something seems off with the tool itself.
 | dotfiles | `dotfiles` is set, but its folder doesn't exist |
 | state folder | the move log's folder can't be written |
 
-- **Only problems are listed,** each with what's wrong and the command or
-  step that fixes it. With none, it says so in one line.
-- **Exit codes:** `0` nothing wrong, `1` problems found, `2` it couldn't run.
-- **`--json`** prints every check with its result, for scripts and the skill.
+- **Every check is listed,** as a table under `RESULT`, `CHECK` and `FOUND`
+  headings, the way the best-regarded doctor tools do (flutter, pnpm, chezmoi):
+
+  ```
+  RESULT     CHECK                    FOUND
+  [ok]       git                      /opt/homebrew/bin/git
+  [ok]       machine name             macbook-personal
+  [warning]  config repo              2 not pushed
+                                      Look first, then commit and push: git -C ~/.config/workspace-manager status
+  [skipped]  migrations               no migrations.jsonl yet
+
+  All checks passed, with 1 warning.
+  ```
+
+- **Four results:** `ok`; `warning`, which matters but doesn't stop the tool
+  working; `problem`, where it can't work properly; and `skipped`, with why.
+- **Problems:** no git, no usable config, no machine name, `config.local.json`
+  committed to the config repo, an unreadable `migrations.jsonl`, and a state
+  folder that can't be written. **Warnings:** the config repo has no remote or
+  unpushed changes, `config.local.json` isn't ignored, this machine has no
+  `machines` entry while others do, the workspace root or dotfiles folder
+  doesn't exist, and `.gitattributes` lacks the `migrations.jsonl` rule.
+- **The fix sits under the check** that needs it, in the `FOUND` column.
+- **A closing line:** "All checks passed.", "All checks passed, with N
+  warnings.", or "N problems found, and M warnings."
+- **Color on a terminal only:** the result word in green, yellow, red or dim,
+  never when output is piped or redirected, when `NO_COLOR` is set, or with
+  `--no-color`. The word carries the meaning; colour only adds to it.
+- **Exit codes:** `0` with no problems, warnings or not; `1` with problems;
+  `2` when it couldn't run.
+- **`--json`** prints every check as `name`, `status`, `detail` and `fix`, with
+  `problems` and `warnings` counts.
+- **Everything goes to stdout.** It's the report the person asked for.
 - **It changes nothing.** Fixes are printed, never applied.
 - **Offline.** It doesn't check for a newer release.
 

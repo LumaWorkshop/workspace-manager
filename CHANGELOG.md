@@ -9,13 +9,15 @@ how to move over.
 ### New
 
 - **`workspace doctor`** checks that the tool is set up correctly on this
-  machine: git, the config, the machine name and its settings, the workspace
-  root, the config repo (a remote, nothing uncommitted or unpushed), that
+  machine, and lists every check as a table: `RESULT` (`[ok]`, `[warning]`,
+  `[problem]` or `[skipped]`), `CHECK` and `FOUND`, with the fix under any that
+  didn't pass and a closing summary. It checks git, the config, the machine
+  name and its settings, the workspace root, the config repo, that
   `config.local.json` stays out of it, `migrations.jsonl` and its
-  `.gitattributes` rule, the dotfiles folder and the state folder. It lists
-  only problems, each with its fix, and exits 1 when there are any. It changes
-  nothing and needs no network
-  ([ADR-0022](docs/decisions/ADR-0022-doctor.md)).
+  `.gitattributes` rule, the dotfiles folder and the state folder. Results are
+  colored on a terminal, never when piped, with `NO_COLOR` or with
+  `--no-color`. It exits 1 only for problems, not warnings, changes nothing,
+  and needs no network ([ADR-0022](docs/decisions/ADR-0022-doctor.md)).
 - **Look before you push, and merge rather than rebase.** The push commands
   `workspace move` and `config set-url` print now fetch, check the branch, and
   merge with `git pull --no-rebase` before pushing. The `workspace-move` skill
