@@ -42,7 +42,7 @@ The only exception is `code/` itself, which earns the extra level because the or
 
 Don't organize by language or framework (`~/go/`, `~/python/`, `~/rust/`). You work on projects, not languages. Technology choices are a property of a project, not a grouping axis.
 
-**Exception: studio/.** Creative production is organized by medium (video, music, design, sound effects). This is intentional — media tools are incompatible across mediums (you can't open a DaVinci Resolve project in Ableton), and a single production typically lives in one medium with assets pulled in from others. This is grouping by toolchain, which we avoid for code but accept for creative work where the toolchain IS the work.
+**studio/ follows the same rule.** Creative work is organized by the role each folder plays, not by medium ([ADR-0007](decisions/ADR-0007-studio-assets.md)): `productions/` holds every finished piece, whatever its medium; `assets/<kind>/<collection>/` holds shared material such as music, sound effects and LUTs, at paths that never change so productions can link to them; and `video-editor/` holds the editor's own cache and backups. An earlier version grouped studio by medium, but a production pulls from several mediums at once, which made it the exception the rule couldn't hold.
 
 ### Group by nature of work, not who it's for
 

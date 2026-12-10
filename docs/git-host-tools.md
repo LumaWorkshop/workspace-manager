@@ -76,6 +76,17 @@ it doesn't exist. To be sure a failure means "private" and not "unreachable",
 run the same command against a repo you know is public on that host. The check
 needs no token, and it tests what matters, rather than a field a tool reports.
 
+### Confirmed in use (2026-12)
+
+- `fj -H <host> org repo create <org> <name> --private` created private repos
+  in an organization on a self-hosted Forgejo, with a token whose
+  **repository** permission was read and write. Whether **organization: Read**
+  is enough wasn't tested; the token used had read and write.
+- On a server set to require signing in to view anything, the anonymous
+  `git ls-remote` check above fails for public and private repos alike, and
+  the API refuses anonymous calls. There, check visibility in the web page,
+  or with a tool that shows it.
+
 ### Don't confuse
 
 `forgejo forgejo-cli actions …`, in Forgejo's admin docs, is a server-side
