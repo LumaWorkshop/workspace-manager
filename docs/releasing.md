@@ -7,13 +7,32 @@ or `--json` output needs a new minor version (0.4.0 → 0.5.0). A patch version
 
 ## 1. Prepare, on a branch
 
-- **Set the version** in `pyproject.toml`, then run `uv lock`.
-- **Write the changelog.** Turn `## Unreleased` in `CHANGELOG.md` into
-  `## <version>`, with a one-line summary, the breaking changes and how to move
-  over, then what's new.
-- **Bump the plugin's version** in `plugins/workspace/.claude-plugin/plugin.json`
-  if any skill or plugin script changed since the last release. Installed
-  copies only update when it changes.
+**Where the version is written:**
+
+| Place | Change it how |
+| --- | --- |
+| `pyproject.toml`, `version` | by hand. This is the one source |
+| `uv.lock`, the `workspace-manager` entry | run `uv lock`; never by hand |
+| `CHANGELOG.md` | turn `## Unreleased` into `## <version>` |
+| the git tag `v<version>` and the release title | when publishing (step 3) |
+
+**Read from those, so nothing to change:** `workspace --version` reads the
+installed package's version, and the end-to-end test reads `pyproject.toml`.
+
+**The plugin has its own version,** in
+`plugins/workspace/.claude-plugin/plugin.json`. Bump it only when a skill or
+plugin script changed since the plugin's last bump, and mention the new plugin
+version in the changelog. Installed copies only update when it changes. The
+marketplace file, `.claude-plugin/marketplace.json`, has no version.
+
+To catch a version written anywhere else, search for the old one:
+
+```bash
+git grep -n "<old version>" -- ':!CHANGELOG.md' ':!uv.lock'
+```
+
+**Write the changelog section** with a one-line summary, the breaking changes
+and how to move over, then what's new.
 
 ## 2. Check
 
