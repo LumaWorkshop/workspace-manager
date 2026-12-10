@@ -46,6 +46,12 @@ Expected hits, which stay as they are:
 Anything else that looks like this project's version is a place to bump, and
 then a row for the table above.
 
+**Check the config files' shape.** If anything in the release renames, removes,
+moves or changes the meaning of a field in `config.json` or `config.local.json`,
+raise `CONFIG_SCHEMA_VERSION` or `LOCAL_SCHEMA_VERSION` in `cli.py` and list it
+as a breaking change ([ADR-0023](decisions/ADR-0023-schema-version.md)). Only
+added fields that older versions can safely ignore don't need it.
+
 **Write the changelog section** with a one-line summary, the breaking changes
 and how to move over, then what's new.
 
