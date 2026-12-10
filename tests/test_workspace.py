@@ -650,8 +650,9 @@ class TestStatus(SafeTestCase):
                 ws.cmd_status(args)
 
             output = f.getvalue()
-            self.assertIn("missing", output.splitlines()[1])
-            self.assertIn("Missing, clone with workspace init\n", output)
+            self.assertIn("missing", next(l for l in output.splitlines() if l.startswith("repos:")))
+            self.assertIn("MISSING\n", output)
+            self.assertIn("  Clone with: workspace init", output)
 
 
 class TestPull(SafeTestCase):
@@ -2722,13 +2723,16 @@ class TestStatusSync(ConfigFileTestCase):
 
     def test_layout(self):
         lines = self.status().splitlines()
-        self.assertTrue(lines[0].startswith("m · "), lines[0])
-        self.assertEqual(lines[1], "4 repos: 1 fine · 2 with local work · 1 missing · all 6 folders present")
-        self.assertEqual(lines[3:5], ["Missing, clone with workspace init", "  code/personal/gone"])
-        header = lines[6]
-        self.assertTrue(header.startswith("Local work"), header)
-        self.assertTrue(header.endswith("changed  unpushed  behind  stash  branches"), header)
-        rows = lines[7:]
+        self.assertEqual(lines[0], "machine:         m")
+        self.assertEqual(lines[1], f"workspace root:  {self.root}")
+        self.assertEqual(lines[2], f"config folder:   {self.config_dir}")
+        self.assertEqual(lines[3], "repos:           4: 1 fine, 2 with local work, 1 missing")
+        self.assertEqual(lines[4], "folders:         all 6 present")
+        self.assertEqual(lines[6:8], ["MISSING", "code/personal/gone  Clone with: workspace init"])
+        header = lines[9]
+        self.assertTrue(header.startswith("LOCAL WORK"), header)
+        self.assertTrue(header.endswith("CHANGED  UNPUSHED  BEHIND  STASH  BRANCHES"), header)
+        rows = lines[10:]
         self.assertEqual([r.split()[0] for r in rows], ["code/personal/busy", "code/personal/lonely"])
         self.assertEqual(rows[0].split()[1:], ["11", "2", "3", "1", "1"])
         self.assertTrue(rows[1].endswith("no remote"), rows[1])
@@ -2740,12 +2744,13 @@ class TestStatusSync(ConfigFileTestCase):
     def test_rows_are_sorted_by_path(self):
         self.write({"workspace_root": str(self.root), "repos": [
             {"url": "u3", "path": "code/personal/lonely"}, {"url": "u1", "path": "code/personal/busy"}]})
-        rows = [l.split()[0] for l in self.status().splitlines() if l.startswith("  code/")]
+        rows = [l.split()[0] for l in self.status().splitlines() if l.startswith("code/")]
         self.assertEqual(rows, sorted(rows))
 
     def test_one_line_when_everything_is_fine(self):
         self.write({"workspace_root": str(self.root), "repos": [{"url": "u2", "path": "code/personal/clean"}]})
-        self.assertEqual(self.status().splitlines()[1:], ["All 1 repo is cloned, committed and pushed."])
+        lines = self.status().splitlines()
+        self.assertEqual(lines[3:], ["repos:           all 1 cloned, committed and pushed", "folders:         all 6 present"])
 
     def test_worktrees_all_clean_are_one_line(self):
         wt = self.root / "code/personal/busy/.claude/worktrees"
@@ -2753,7 +2758,7 @@ class TestStatusSync(ConfigFileTestCase):
             (wt / name).mkdir(parents=True)
             self.git.repos[str(wt / name)] = {}
         self.git.repos[self.busy]["worktrees"] = [(str(wt / "a"), "a", False), (str(wt / "b"), "b", False)]
-        self.assertIn("    2 worktrees in .claude/worktrees/, all clean\n", self.status())
+        self.assertIn("\n  2 worktrees in .claude/worktrees/, all clean\n", self.status())
 
     def test_a_worktree_with_changes_or_gone_is_listed(self):
         (self.root / "wt-a").mkdir()
