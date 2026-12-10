@@ -33,8 +33,17 @@ These come first, and no step below overrides them.
 - **Merge, don't rebase.** Rebasing rewrites history, so do it only when the
   person asks.
 - **Pushing never overwrites the remote.** Never force-push (`--force`,
-  `--force-with-lease`, a `+` refspec). Nothing this skill does needs one. If
-  the person wants one anyway, they run it themselves.
+  `--force-with-lease`, a `+` refspec) unless the person asks for it. Nothing
+  this skill does needs one. If they ask, check once more before doing it, and
+  lay out what it would destroy:
+  - the commits on the remote that the push would discard, listed with
+    `git log --oneline <local>..<remote branch>`, and whether anything else
+    contains them
+  - who else may have those commits, such as other machines, collaborators or
+    CI, and what breaks for them
+  - tags, releases or pull requests that point at them
+
+  Then wait for a second, explicit yes to that specific push.
 - **Never run `claude purge`.**
 
 ## 1. Plan the moves

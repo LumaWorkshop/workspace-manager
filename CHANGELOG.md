@@ -12,7 +12,7 @@ how to move over.
   `workspace move` and `config set-url` print now fetch, check the branch, and
   merge with `git pull --no-rebase` before pushing. The `workspace-move` skill
   fetches before every push, proposes merging when the remote has moved on,
-  never rebases without being asked, and never force-pushes. Plugin version 0.5.0.
+  never rebases without being asked, and never force-pushes unless asked, then only after laying out what it would destroy and a second yes. Plugin version 0.5.0.
 
 - **`workspace status` shows work that exists only on this machine,** for every
   cloned repo: uncommitted changes, commits no remote has, branches holding
