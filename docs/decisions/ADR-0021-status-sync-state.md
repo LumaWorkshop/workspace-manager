@@ -27,55 +27,82 @@ them.
 
 ## Decision
 
-### What's reported, per repo on disk
+### What's reported, per clone
 
 | Field | Means |
 | --- | --- |
 | `uncommitted` | changed, staged or new files, as `git status --porcelain` counts them |
 | `unpushed` | commits on local branches that no remote has |
+| `behind` | commits the checked-out branch's upstream has that this clone doesn't, as of the last fetch |
+| `stashes` | entries in `git stash list` |
 | `no_upstream` | local branches with no upstream, or a deleted one, that hold commits no remote has |
+| `remote` | `false` when the repo has no remote at all |
+| `worktrees` | each linked worktree: its `path`, `branch`, `uncommitted` count, and `stale` when its folder is gone |
 
 A branch whose work is already on a remote, such as one merged and pushed under
-another name, counts for neither: nothing would be lost with this machine.
-| `stashes` | entries in `git stash list` |
-| `remote` | `false` when the repo has no remote at all |
+another name, counts toward neither `unpushed` nor `no_upstream`: nothing would
+be lost with this machine. `behind` counts only the checked-out branch, because
+that's the one a push sends; an old branch far behind `main` isn't a risk.
 
-A repo is **unsynced** when any of these is non-zero or `remote` is `false`.
-Repos that aren't on disk keep their `missing` status, with no sync fields.
+A repo has **local work** when any of `uncommitted`, `unpushed`, `stashes` or
+`no_upstream` is non-zero, `remote` is `false`, or a worktree has changes or is
+stale. Being only `behind` isn't local work: nothing is lost, and `pull` fixes it.
 
-### Human output
+### Human output: only what needs attention
 
-The sync state follows each repo's line, and a summary closes the listing,
-naming each unsynced repo so none is lost among the rest:
+Like `git status`, it shows only what needs attention, with one line when
+nothing does:
 
 ```
-  code/org-1/app               ok   2 unpushed
-  notebooks/research           ok   11 uncommitted, 1 stash
-  notebooks/other              ok
+macbook-personal · ~/Workspace · config repo: code/personal/workspace-config
+64 repos: 41 fine · 22 with local work · 1 missing · all 6 folders present
 
-Only on this machine:
-  code/org-1/app               2 unpushed
-  notebooks/research           11 uncommitted, 1 stash
+Missing, clone with workspace init
+  code/org-1/new-tool
+
+Local work                         changed  unpushed  behind  stash  branches
+  code/org-1/app                         2         3       1
+    worktree  ../app-feature  (feature)  11 changed
+  code/org-1/infra                                 5                1         2
+    7 worktrees in .claude/worktrees/, all clean
+  notebooks/research                    11
+
+1 change from other machines is waiting. See them with: workspace migrate --dry-run
 ```
 
-The summary goes to stderr with the other messages, and the listing stays on
-stdout ([ADR-0002](ADR-0002-messages-on-stderr.md)). `status` keeps exiting
-`0`: it reports, it doesn't judge.
+```
+macbook-personal · ~/Workspace · config repo: code/personal/workspace-config
+All 64 repos are cloned, committed and pushed.
+```
 
-The git checks always run. Repos are checked in parallel, so a workspace of a
-few dozen repos takes about a second.
+- **A header line:** machine, workspace root, and the config repo or folder.
+- **A counts line.** Top-level folders are named only when one is missing or
+  skipped.
+- **Missing repos** come first, with the command that clones them.
+- **Local work** is a table of full paths, sorted by path, with one column per
+  count and blanks for zero. The name column is as wide as the longest path.
+  Full paths, not a tree, so every line can be pasted into a command.
+- **Worktrees** go under their repo: one line when all are clean, or a line
+  each for those with changes or whose folder is gone, with the cleanup command.
+- **Changes waiting from other machines** ([ADR-0019](ADR-0019-move-migrations.md))
+  close the output.
+- **Everything goes to stdout.** It's the report the person asked for
+  ([ADR-0002](ADR-0002-messages-on-stderr.md)). `status` always exits `0`: it
+  reports, it doesn't judge.
+
+The git checks always run, in parallel, so a workspace of a few dozen repos
+takes about a second.
 
 ### JSON
 
-`status --json` gains the fields above on each repo that's on disk, which
-[ADR-0010](ADR-0010-json-output.md) allows as an addition, plus a top-level
-`unsynced` count.
+`status --json` lists every repo, fine or not, with the fields above on each
+clone, which [ADR-0010](ADR-0010-json-output.md) allows as an addition, plus a
+top-level `unsynced` count.
 
 ### Offline
 
-`status` reads only what git already knows. `unpushed` is measured against the
-last fetch, so it can be stale, and "behind the remote" isn't reported, since
-it needs a fetch to be meaningful. `workspace pull` fetches and updates.
+`status` reads only what git already knows. `unpushed` and `behind` are as of
+the last fetch, so they can be stale. `workspace pull` fetches and updates.
 
 ## Why
 
@@ -92,6 +119,11 @@ later if they're needed; removing a flag people rely on is harder.
 
 ## Alternatives
 
+- **List every repo, fine or not, grouped by folder:** a full inventory, but
+  most lines need nothing, and the ones that do get lost. `--json` has the
+  inventory.
+- **A tree instead of full paths:** shorter lines, but a line can't be pasted
+  into a command.
 - **A new command, such as `doctor` or `unsynced`:** a focused view, but it
   splits "what's the state of my workspace" in two. `doctor` is kept for the
   tool's own setup ([ADR-0022](ADR-0022-doctor.md)).

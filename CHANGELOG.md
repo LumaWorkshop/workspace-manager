@@ -22,20 +22,17 @@ how to move over.
   fetches before every push, proposes merging when the remote has moved on,
   never rebases without being asked, and never force-pushes unless asked, then only after laying out what it would destroy and asking again. Plugin version 0.5.0.
 
-- **`workspace status` shows work that exists only on this machine,** for every
-  cloned repo: uncommitted changes, commits no remote has, branches holding
-  such commits with no upstream, stashes, and no remote at all. It ends by
-  listing those repos. It reads only local git state, in parallel, and never
-  fetches. `status --json` gains `uncommitted`, `unpushed`, `no_upstream`,
-  `stashes` and `remote` on each cloned repo, and an `unsynced` count
+- **`workspace status` shows only what needs attention,** like `git status`: a
+  header and counts, then repos config lists that aren't cloned, then a table
+  of repos with work that exists only on this machine, by full path, with
+  columns for changed files, unpushed commits, commits behind (on the
+  checked-out branch), stashes and branches holding unpushed work with no
+  upstream. Worktrees with changes, or whose folder is gone, appear under their
+  repo. With nothing to show, it's one line. It reads only local git state, in
+  parallel, and never fetches. `status --json` still lists every repo, and
+  gains `uncommitted`, `unpushed`, `behind`, `no_upstream`, `stashes`, `remote`
+  and `worktrees` on each clone, plus an `unsynced` count
   ([ADR-0021](docs/decisions/ADR-0021-status-sync-state.md)).
-
-## 0.4.0
-
-Moves and URL changes now reach your other machines through the config repo.
-
-### Breaking changes
-
 - **The move record's `time` is now `created_at`,** in the move log and
   `workspace move --json`. Records also gain `migration`.
 
