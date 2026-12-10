@@ -264,7 +264,7 @@ class TestEndToEnd(unittest.TestCase):
         with self.subTest("a move on machine A is recorded and pushed"):
             code, _, err = run(env_a, "move", "code/personal/app", "code/org-2/app")
             self.assertEqual(code, 0, err)
-            self.assertIn("Your other machines replay it once the config repo is pushed:", err)
+            self.assertIn("Your other machines replay it once the config repo is pushed.", err)
             [migration] = [json.loads(l) for l in (cfg_a / "migrations.jsonl").read_text().splitlines()]
             self.assertEqual((migration["path_from"], migration["machine"]), ("code/personal/app", "a"))
             git_in(env_a, cfg_a, "add", "-A")

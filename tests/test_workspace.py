@@ -2343,8 +2343,8 @@ class TestMigrations(MigrationsTestCase):
     def test_the_report_says_how_to_share_it(self):
         self.make("scratch/a")
         _, _, err = self.run_cli(["move", "scratch/a", "scratch/b"])
-        self.assertIn("Your other machines replay it once the config repo is pushed:", err)
-        self.assertIn(" push\n", err)
+        self.assertIn("Your other machines replay it once the config repo is pushed.", err)
+        self.assertLess(err.index(" fetch\n"), err.index(" push\n"))
 
     def test_gitattributes_gets_the_union_rule_once(self):
         (self.config_dir / ".gitattributes").write_text("*.md text")
@@ -2514,7 +2514,7 @@ class TestSetUrl(MigrationsTestCase):
         self.assertEqual({k: m[k] for k in ("kind", "path", "url_from", "url_to")},
                          {"kind": "url", "path": "code/org-1/app", "url_from": self.OLD, "url_to": self.NEW})
         self.assertEqual(self.local()["applied_migrations"], [m["id"]])
-        self.assertIn("Your other machines replay it once the config repo is pushed:", err)
+        self.assertIn("Your other machines replay it once the config repo is pushed.", err)
 
     def test_keeps_mode_upstream_and_disabled_push(self):
         self.setUpGit()

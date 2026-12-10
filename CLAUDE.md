@@ -4,6 +4,10 @@ All memories and preferences should be stored in this file, not in Claude's memo
 
 ## Rules
 
+- **Look before you push.** Run `git fetch` and compare with the remote before every push. If it has moved on, behind or diverged, show the incoming commits and propose how to bring them in, by default a merge (`git pull --no-rebase`). Don't push, merge, or rebase until the owner says yes.
+- **Merge, don't rebase.** Rebasing rewrites history, so rebase only when the owner asks. This repo's pull requests are merged with merge commits for the same reason.
+- **Pushing never overwrites the remote.** Never force-push unless the owner asks. Nothing in this project's workflow needs one. If asked, check once more before doing it, and lay out what it would destroy: the remote commits it would discard (`git log --oneline <local>..<remote branch>`), who else has them (other machines, pull requests, CI), and any tags or releases pointing at them. Push only after a second, explicit yes.
+- The `workspace` plugin's skills follow these three rules too, and the push commands `workspace` prints include the fetch and a merging pull.
 - **Always commit and push before running tests.** Tests previously destroyed this project via `shutil.move`. Safety guards exist but the commit-first rule is non-negotiable.
 - **Always run `git status` before claiming the tree is clean.** The user edits files outside of Claude. Never say "already pushed" or "nothing to commit" without checking first.
 - **Never use `rm` when reorganizing.** Move files to their new location with `mv` or `git mv`. Removing and recreating loses git history.
