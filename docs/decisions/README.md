@@ -76,3 +76,4 @@ unrelated cases.
 | [ADR-0020 Change a repo's URL with workspace config set-url, recorded as a migration for the other machines](ADR-0020-set-url.md) | draft |
 | [ADR-0021 workspace status shows each repo's unsaved and unpushed work, offline](ADR-0021-status-sync-state.md) | draft |
 | [ADR-0022 workspace doctor checks that the tool itself is set up correctly on this machine](ADR-0022-doctor.md) | draft |
+| [ADR-0023 config.json and config.local.json carry a schema_version, so the tool never misreads an older or newer shape](ADR-0023-schema-version.md) | draft |
