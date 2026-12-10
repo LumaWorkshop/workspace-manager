@@ -1807,6 +1807,69 @@ class TestDrift(ConfigFileTestCase):
                          "workspace config add v --path external-code/lib")
 
 
+class TestMoveMarkers(TestMove):
+    """Known ways a move breaks, found from marker files and git's config (ADR-0018)."""
+
+    def kinds(self, src, dst, rules=()):
+        with patch.object(ws, "identity_rules", return_value=list(rules)):
+            code, out, _ = self.run_cli(["move", src, dst, "--dry-run", "--json"])
+        self.assertEqual(code, 0)
+        return {(f["kind"], f["path"]) for f in json.loads(out)["findings"]}
+
+    def test_compose_only_when_the_folder_is_renamed(self):
+        self.make("code/org-1/app", [("compose.yaml", "services: {}\n")])
+        self.assertIn(("compose", "code/org-1/app/compose.yaml"), self.kinds("code/org-1/app", "code/org-1/web"))
+        self.assertEqual(self.kinds("code/org-1/app", "code/org-2/app"), set())
+
+    def test_compose_with_its_own_name_is_fine(self):
+        self.make("code/org-1/app", [("docker-compose.yml", "name: app\nservices: {}\n")])
+        self.assertEqual(self.kinds("code/org-1/app", "code/org-1/web"), set())
+
+    def test_mise_config(self):
+        self.make("code/org-1/app", [("mise.toml", "[tools]\n")])
+        self.assertIn(("mise", "code/org-1/app/mise.toml"), self.kinds("code/org-1/app", "code/org-2/app"))
+
+    def test_go_paths_leading_out_of_the_folder(self):
+        self.make("code/org-1/app", [
+            ("go.work", "go 1.22\nuse (\n\t.\n\t./tools\n\t../shared\n)\n"),
+            ("go.mod", "module x\nreplace example.com/lib => ../lib // local\nreplace example.com/in => ./in\n"),
+        ])
+        found = self.kinds("code/org-1/app", "code/org-2/app")
+        self.assertIn(("outside-ref", "code/org-1/app/go.work"), found)
+        self.assertIn(("outside-ref", "code/org-1/app/go.mod"), found)
+
+    def test_go_paths_inside_the_folder_are_fine(self):
+        self.make("code/org-1/app", [("go.work", "go 1.22\nuse ./tools\n"), ("go.mod", "module x\n")])
+        self.assertEqual(self.kinds("code/org-1/app", "code/org-2/app"), set())
+
+    def test_identity_rule_that_stops_or_starts_applying(self):
+        self.make("code/org-1/app/.git")
+        rule = (str(self.root) + "/code/org-1/", False)
+        self.assertIn(("identity", "code/org-1/app"), self.kinds("code/org-1/app", "code/org-2/app", [rule]))
+        self.assertEqual(self.kinds("code/org-1/app", "code/org-1/web", [rule]), set())
+        self.make("code/org-2/other/.git")
+        self.assertIn(("identity", "code/org-2/other"), self.kinds("code/org-2/other", "code/org-1/other", [rule]))
+
+    def test_gitdir_patterns_match_as_git_does(self):
+        home = str(Path.home())
+        cases = [
+            ("~/Workspace/code/org-1/", home + "/Workspace/code/org-1/app/.git", True),
+            ("~/Workspace/code/org-1/", home + "/Workspace/code/org-2/app/.git", False),
+            ("org-1/", "/anywhere/org-1/app/.git", True),
+            ("/w/code/*/app/.git", "/w/code/org-1/app/.git", True),
+            ("/w/code/*/app/.git", "/w/code/org-1/deep/app/.git", False),
+            ("./relative/", "/w/relative/app/.git", False),
+        ]
+        for pattern, git_dir, expected in cases:
+            with self.subTest(pattern=pattern, git_dir=git_dir):
+                self.assertIs(ws.gitdir_matches(pattern, Path(git_dir)), expected)
+
+    def test_identity_rules_are_read_from_git_config(self):
+        out = "includeif.gitdir:~/Workspace/code/org-1/.path\nincludeif.gitdir/i:~/W/.path\nincludeif.onbranch:main.path\n"
+        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout=out)):
+            self.assertEqual(ws.identity_rules(), [("~/Workspace/code/org-1/", False), ("~/W/", True)])
+
+
 class FakeGit:
     """A subprocess.run stand-in that keeps each repo's remotes, so remote commands can be checked by effect."""
 

@@ -60,6 +60,9 @@ SCAN_DEPTH = 3
 
 # Limits on how hard workspace move looks for things that remember a path.
 MOVE_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".tox"}
+# Marker files whose tools break in known ways when a folder moves (ADR-0018)
+COMPOSE_FILES = {"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}
+MISE_FILES = {"mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml"}
 MOVE_SCAN_MAX_FILES = 5000
 MOVE_SCAN_MAX_BYTES = 1_000_000
 MOVE_SYMLINK_DEPTH = 4
@@ -977,12 +980,75 @@ def same_disk(a, b):
     return os.stat(a, follow_symlinks=False).st_dev == os.stat(b).st_dev
 
 
-def find_move_problems(source, workspace_root):
-    """Things that remember source's absolute path and will break if it moves.
+def gitdir_matches(pattern, git_dir):
+    """Whether a git includeIf "gitdir:" pattern matches a .git directory, as git does."""
+    if pattern.startswith("./"):
+        return False  # relative to the config file that holds it; can't be judged here
+    if pattern.startswith("~/"):
+        pattern = str(Path.home()) + pattern[1:]
+    elif not pattern.startswith("/"):
+        pattern = "**/" + pattern
+    if pattern.endswith("/"):
+        pattern += "**"
+    regex = ""
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            regex += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            regex += "[^/]*"
+            i += 1
+        elif pattern[i] == "?":
+            regex += "[^/]"
+            i += 1
+        else:
+            regex += re.escape(pattern[i])
+            i += 1
+    return re.fullmatch(regex, str(git_dir)) is not None
 
-    Checks only filesystem facts, never any particular tool's internals (ADR-0012).
+
+def identity_rules():
+    """git's includeIf "gitdir:" rules, as (pattern, case-insensitive) pairs, from git's own config."""
+    result = subprocess.run(
+        ["git", "config", "--global", "--name-only", "--get-regexp", r"^includeif\.gitdir"],
+        capture_output=True, text=True,
+    )
+    rules = []
+    for name in result.stdout.splitlines() if result.returncode == 0 else []:
+        # includeif.gitdir:<pattern>.path, or gitdir/i: for a case-insensitive match
+        condition = name[len("includeif."):].rsplit(".", 1)[0]
+        kind, _, pattern = condition.partition(":")
+        if kind in ("gitdir", "gitdir/i") and pattern:
+            rules.append((pattern, kind == "gitdir/i"))
+    return rules
+
+
+def outside_references(path, source):
+    """Relative paths in a go.work or go.mod that lead out of source, which break if it moves alone."""
+    found = []
+    try:
+        lines = path.read_text().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return found
+    for line in lines:
+        line = line.split("//", 1)[0]
+        for word in re.split(r"[\s()=>]+", line):
+            if word.startswith("../") or word == "..":
+                target = Path(os.path.normpath(path.parent / word))
+                if not inside(target, source):
+                    found.append(word)
+    return found
+
+
+def find_move_problems(source, workspace_root, dest=None):
+    """Things that remember source's absolute path, or its place, and will break if it moves.
+
+    Checks only filesystem facts and git's own config, never any particular
+    tool's internals (ADR-0012, ADR-0018).
     """
     findings = []
+    repos = []
 
     def add(kind, path, detail):
         rel = Path(path).relative_to(workspace_root).as_posix()
@@ -1008,7 +1074,24 @@ def find_move_problems(source, workspace_root):
                 target = os.readlink(entry)
                 if os.path.isabs(target) and inside(Path(os.path.normpath(target)), source):
                     add("symlink", entry, f"points to {target} by absolute path")
+        if ".git" in dirnames or ".git" in filenames:
+            repos.append(here)
         dirnames[:] = [d for d in dirnames if d not in MOVE_SKIP_DIRS]
+        for name in sorted(COMPOSE_FILES & set(filenames)):
+            # Compose names a project after its folder, unless the file names it
+            renamed = dest is not None and here == source and dest.name != source.name
+            if renamed and not re.search(r"(?m)^name\s*:", (here / name).read_text(errors="replace")):
+                add("compose", here / name,
+                    f"Compose names the project after its folder, so {source.name} becomes {dest.name} "
+                    "and its containers and volumes are left behind")
+        for name in sorted(MISE_FILES & set(filenames)):
+            add("mise", here / name, "mise trusts config files by path, so it has to be trusted again")
+        for name in ("go.work", "go.mod"):
+            if name in filenames:
+                refs = outside_references(here / name, source)
+                if refs:
+                    add("outside-ref", here / name,
+                        f"refers to {', '.join(refs)} by relative path, which leads elsewhere once moved")
         if ".envrc" in filenames:
             add("envrc", here / ".envrc", "direnv has to allow it again at the new path")
         for name in filenames:
@@ -1024,6 +1107,22 @@ def find_move_problems(source, workspace_root):
             scanned += 1
             if b"\0" not in data[:8192] and needle in data:
                 add("absolute-path", path, "contains the folder's absolute path")
+
+    # git picks a commit identity by folder with includeIf "gitdir:" rules
+    if dest is not None and repos:
+        for pattern, nocase in identity_rules():
+            for repo in repos:
+                old_git = repo / ".git"
+                new_git = dest / repo.relative_to(source) / ".git"
+                old, new = (str(old_git), str(new_git))
+                pat = pattern
+                if nocase:
+                    old, new, pat = old.lower(), new.lower(), pat.lower()
+                before, after = gitdir_matches(pat, Path(old)), gitdir_matches(pat, Path(new))
+                if before != after:
+                    add("identity", repo,
+                        f'git\'s includeIf "gitdir:{pattern}" rule {"stops" if before else "starts"} '
+                        "applying, so commits may use another name or email")
 
     # Symlinks elsewhere in the workspace that point into the folder
     for dirpath, dirnames, filenames in os.walk(workspace_root):
@@ -1127,7 +1226,7 @@ def cmd_move(args):
 
     new_config, config_moves = moved_config(config, source_rel, dest_rel)
     check_config(new_config)
-    findings = find_move_problems(source, workspace_root)
+    findings = find_move_problems(source, workspace_root, dest)
     record = {
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "machine": get_machine_name(config),
@@ -1700,9 +1799,12 @@ NOTES
   Paths are relative to the workspace root, like paths in config.
   Only ever renames: never overwrites, never merges folders, never copies
   between disks, never deletes. --force doesn't change any of that.
-  Refuses when something remembers the folder's path: a Python virtual
-  environment, an .envrc, git worktrees, symlinks pointing in, or files that
-  contain the path. --force moves it anyway. Other tools, such as editors and
+  Refuses when something remembers the folder's path or place: a Python
+  virtual environment, an .envrc, git worktrees, symlinks pointing in, files
+  that contain the path, mise config, a Go workspace or module that refers
+  outside the folder, a Compose project named after a folder being renamed, or
+  a git includeIf "gitdir:" rule that would start or stop applying. --force
+  moves it anyway. Other tools, such as editors and
   AI agents, may remember the path too; that never causes a refusal.
   Moves config entries for repos inside the folder. Repos that end up in
   external-code/ get remotes for their mode; repos leaving it can push again.
