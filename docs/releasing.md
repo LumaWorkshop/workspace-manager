@@ -41,6 +41,7 @@ Expected hits, which stay as they are:
 - example numbers in docs, such as this page's and a `ref` in
   `docs/open-questions.md`
 - the `uv_build` version range under `[build-system]` in `pyproject.toml`
+- other tools' versions quoted in docs, such as `docs/git-host-tools.md`
 
 Anything else that looks like this project's version is a place to bump, and
 then a row for the table above.

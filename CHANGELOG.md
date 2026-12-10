@@ -4,7 +4,16 @@ Before 1.0.0, commands, flags, exit codes, config and `--json` output may change
 between minor versions. Each change that breaks something is listed here, with
 how to move over.
 
-## Unreleased
+## 0.5.0
+
+See what needs attention at a glance: a new `workspace status`, a
+`workspace doctor` for this machine's setup, and safer pushes.
+
+### Breaking changes
+
+- **`workspace status` has a new human layout,** and prints everything to
+  stdout; the old summary went to stderr. Scripts that read its human output
+  should use `workspace status --json`, which only gained fields.
 
 ### New
 
