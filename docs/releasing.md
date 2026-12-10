@@ -25,11 +25,25 @@ plugin script changed since the plugin's last bump, and mention the new plugin
 version in the changelog. Installed copies only update when it changes. The
 marketplace file, `.claude-plugin/marketplace.json`, has no version.
 
-To catch a version written anywhere else, search for the old one:
+To catch a version written anywhere else, including one an earlier release
+missed, search for every version-shaped number, not just the last version, and
+read each hit:
 
 ```bash
-git grep -n "<old version>" -- ':!CHANGELOG.md' ':!uv.lock'
+git grep -n -E '[0-9]+\.[0-9]+\.[0-9]+' -- ':!CHANGELOG.md' ':!uv.lock'
 ```
+
+Expected hits, which stay as they are:
+- `version` in `pyproject.toml` (the new version) and in the plugin's
+  `plugin.json` (the plugin's own)
+- `1.0.0` wherever the versioning promise is stated: the README, ADR-0010,
+  ADR-0015, `--json` help text, and this page
+- example numbers in docs, such as this page's and a `ref` in
+  `docs/open-questions.md`
+- the `uv_build` version range under `[build-system]` in `pyproject.toml`
+
+Anything else that looks like this project's version is a place to bump, and
+then a row for the table above.
 
 **Write the changelog section** with a one-line summary, the breaking changes
 and how to move over, then what's new.
