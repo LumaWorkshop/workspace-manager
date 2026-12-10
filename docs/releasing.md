@@ -83,7 +83,7 @@ so each needs the owner's yes (ADR-0009):
 3. **Publish the GitHub release** from the changelog section:
 
    ```bash
-   gh release create v<version> --title "workspace-manager <version>" \
+   gh release create v<version> --title "<version>" \
      --notes-file <notes> --verify-tag
    ```
 
