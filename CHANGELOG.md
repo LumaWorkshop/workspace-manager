@@ -8,10 +8,11 @@ how to move over.
 
 ### New
 
-- **Fetch before every push.** The push commands `workspace move` and
-  `config set-url` print now fetch and check the branch first, and the
-  `workspace-move` skill fetches before every push and stops if the branch is
-  behind. Plugin version 0.5.0.
+- **Look before you push, and merge rather than rebase.** The push commands
+  `workspace move` and `config set-url` print now fetch, check the branch, and
+  merge with `git pull --no-rebase` before pushing. The `workspace-move` skill
+  fetches before every push, proposes merging when the remote has moved on,
+  never rebases or force-pushes without being asked. Plugin version 0.5.0.
 
 - **`workspace status` shows work that exists only on this machine,** for every
   cloned repo: uncommitted changes, commits no remote has, branches holding

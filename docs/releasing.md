@@ -68,7 +68,7 @@ so each needs the owner's yes (ADR-0009):
 2. **Tag the merge commit** and push the tag:
 
    ```bash
-   git fetch
+   git fetch    # look before you push; never force-push a tag
    git tag -a v<version> -m "workspace-manager <version>" <merge commit>
    git push origin v<version>
    ```
