@@ -2032,7 +2032,7 @@ VIEW AND EDIT
 REPOS
   add <url>           Add a repo, inferring its path when it can
   remove <path>       Remove a repo from the config; files on disk are kept
-  set-url <path> <url>  Change a repo's URL, in config and in its clone
+  set-url <path>      Give a repo a new <url>, in config and in its clone
 
 FLAGS
   --path <path>       For add: where the repo goes, such as code/personal/my-app
