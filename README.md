@@ -296,6 +296,7 @@ git clone https://github.com/lumaworkshop/workspace-manager.git
 cd workspace-manager
 uv run workspace --help                          # run from source
 uv run python -m unittest tests.test_workspace -v
+uv run python -m unittest tests.test_e2e -v    # the built package, against real git
 uv tool install -e .                             # optional: put your working copy on PATH
 ```
 
