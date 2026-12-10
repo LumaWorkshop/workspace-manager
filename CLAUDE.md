@@ -73,6 +73,4 @@ Test safety architecture:
 
 ## Releasing
 
-1. On a branch: set `version` in `pyproject.toml`, run `uv lock`, and add the version's section to `CHANGELOG.md`, with breaking changes and how to move over.
-2. Run the unit tests, the end-to-end test, and `claude plugin validate .`. If a plugin skill or script changed, bump the plugin's `version` in `plugins/workspace/.claude-plugin/plugin.json`, or installed copies won't update.
-3. Open a PR. After it merges, and with the owner's yes for each: tag `v<version>` on the merge commit, push the tag, and publish a GitHub release whose notes are the changelog section, with links made absolute to the tag.
+Follow [docs/releasing.md](docs/releasing.md). Merging, tagging and publishing each change GitHub, so each needs the owner's yes.
