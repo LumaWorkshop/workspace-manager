@@ -2815,7 +2815,7 @@ class ConfigRepoGit:
 
 
 class TestDoctor(ConfigFileTestCase):
-    """workspace doctor: this machine's setup of the tool, problems only (ADR-0022)."""
+    """workspace doctor: a checklist of this machine's setup of the tool (ADR-0022)."""
 
     def setUp(self):
         super().setUp()
@@ -2837,96 +2837,131 @@ class TestDoctor(ConfigFileTestCase):
                 code = e.code
         return code, out.getvalue(), err.getvalue()
 
-    def problems(self):
+    def statuses(self):
+        """{check name: (status, detail)}, checking the exit code matches the problems found."""
         code, out, _ = self.doctor("--json")
         data = json.loads(out)
         self.assertEqual(code, ws.EXIT_FAILED if data["problems"] else 0)
-        return {c["name"]: c["problem"] for c in data["checks"] if c["problem"]}
+        self.assertEqual(data["problems"], sum(c["status"] == "problem" for c in data["checks"]))
+        self.assertEqual(data["warnings"], sum(c["status"] == "warning" for c in data["checks"]))
+        return {c["name"]: (c["status"], c["detail"]) for c in data["checks"]}
 
-    def test_all_well(self):
+    def test_all_well_lists_every_check(self):
         code, out, err = self.doctor()
-        self.assertEqual((code, out), (0, ""))
-        self.assertEqual(err, "Everything is set up correctly\n")
+        self.assertEqual((code, err), (0, ""))
+        lines = out.splitlines()
+        self.assertEqual(lines[0].split(), ["RESULT", "CHECK", "FOUND"])
+        self.assertEqual([l.split()[1] for l in lines[1:11]],
+                         ["git", "config", "machine", "machine", "workspace", "dotfiles", "config", "local", "migrations", "state"])
+        self.assertTrue(lines[1].startswith("[ok]       git"), lines[1])
+        self.assertIn("\n[skipped]  dotfiles", out)
+        self.assertEqual(lines[0].index("CHECK"), lines[1].index("git"))
+        self.assertEqual(lines[0].index("FOUND"), lines[1].index("/usr/bin/git"))
+        self.assertEqual(lines[-1], "All checks passed.")
 
     def test_every_check_is_in_the_json(self):
         _, out, _ = self.doctor("--json")
-        names = [c["name"] for c in json.loads(out)["checks"]]
-        self.assertEqual(names, ["git", "config", "machine name", "machine settings", "workspace root", "dotfiles",
-                                 "config repo", "local config kept local", "migrations", "state folder"])
+        data = json.loads(out)
+        self.assertEqual([c["name"] for c in data["checks"]],
+                         ["git", "config", "machine name", "machine settings", "workspace root", "dotfiles",
+                          "config repo", "local config kept local", "migrations", "state folder"])
+        self.assertEqual(set(data["checks"][0]), {"name", "status", "detail", "fix"})
 
-    def test_no_git(self):
-        with patch.object(ws.shutil, "which", return_value=None):
-            self.assertIn("git", self.problems())
+    def test_problems(self):
+        cases = [
+            ("no git", lambda: patch.object(ws.shutil, "which", return_value=None), "git"),
+            ("no machine name", lambda: patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}), "machine name"),
+            ("state not writable", lambda: patch.object(ws.os, "access", return_value=False), "state folder"),
+        ]
+        for label, make_patch, name in cases:
+            with self.subTest(label), make_patch():
+                self.assertEqual(self.statuses()[name][0], "problem")
 
-    def test_no_config_skips_what_needs_it(self):
+    def test_no_config_is_a_problem_and_skips_what_needs_it(self):
         self.config_file.unlink()
-        _, out, _ = self.doctor("--json")
-        checks = {c["name"]: c for c in json.loads(out)["checks"]}
-        self.assertIn("no config", checks["config"]["problem"])
-        self.assertTrue(checks["workspace root"]["skipped"])
-        self.assertTrue(checks["git"]["ok"])
+        statuses = self.statuses()
+        self.assertEqual(statuses["config"][0], "problem")
+        self.assertEqual(statuses["workspace root"], ("skipped", "needs a config"))
+        self.assertEqual(statuses["git"][0], "ok")
 
     def test_unreadable_config(self):
         self.config_file.write_text("{bad")
-        self.assertIn("not valid JSON", self.problems()["config"])
+        status, detail = self.statuses()["config"]
+        self.assertEqual(status, "problem")
+        self.assertIn("not valid JSON", detail)
 
-    def test_no_machine_name(self):
-        with patch.dict(os.environ, {"WORKSPACE_MACHINE": ""}):
-            self.assertEqual(self.problems()["machine name"], "no machine name is set")
+    def test_warnings_dont_fail(self):
+        self.write({"workspace_root": str(self.root / "nowhere"), "repos": [], "dotfiles": str(self.root / "dots"),
+                    "machines": {"other": {}}})
+        statuses = self.statuses()
+        for name in ("workspace root", "dotfiles", "machine settings"):
+            self.assertEqual(statuses[name][0], "warning", name)
+        code, out, _ = self.doctor()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[-1], "All checks passed, with 3 warnings.")
 
-    def test_machine_missing_from_machines(self):
-        self.write({"workspace_root": str(self.root), "repos": [], "machines": {"other": {}}})
-        self.assertIn("has no entry under machines", self.problems()["machine settings"])
-
-    def test_workspace_root_missing(self):
-        self.write({"workspace_root": str(self.root / "nowhere"), "repos": []})
-        self.assertIn("doesn't exist", self.problems()["workspace root"])
-
-    def test_dotfiles_missing(self):
-        self.write({"workspace_root": str(self.root), "repos": [], "dotfiles": str(self.root / "dots")})
-        self.assertIn("doesn't exist", self.problems()["dotfiles"])
-
-    def test_config_repo_problems(self):
+    def test_config_repo(self):
         (self.config_dir / ".git").mkdir()
         cases = [
-            ("no remote", ConfigRepoGit(remotes=""), "config repo", "no remote"),
-            ("uncommitted", ConfigRepoGit(changes=" M config.json\n"), "config repo", "aren't committed or pushed"),
-            ("unpushed", ConfigRepoGit(unpushed="2\n"), "config repo", "aren't committed or pushed"),
-            ("local config not ignored", ConfigRepoGit(ignored=False), "local config kept local", "isn't in"),
-            ("local config committed", ConfigRepoGit(tracked=True), "local config kept local", "is committed"),
+            ("clean", ConfigRepoGit(), "config repo", ("ok", "committed and pushed")),
+            ("no remote", ConfigRepoGit(remotes=""), "config repo", ("warning", "no remote, so other machines can't get it")),
+            ("uncommitted", ConfigRepoGit(changes=" M config.json\n"), "config repo", ("warning", "1 not committed")),
+            ("unpushed", ConfigRepoGit(unpushed="2\n"), "config repo", ("warning", "2 not pushed")),
+            ("not ignored", ConfigRepoGit(ignored=False), "local config kept local",
+             ("warning", "config.local.json isn't in .gitignore")),
+            ("committed", ConfigRepoGit(tracked=True), "local config kept local",
+             ("problem", "config.local.json is committed, so every machine gets this one's name")),
         ]
-        for label, git, name, words in cases:
+        for label, git, name, expected in cases:
             with self.subTest(label):
                 self.git = git
-                self.assertIn(words, self.problems()[name])
+                self.assertEqual(self.statuses()[name], expected)
 
     def test_config_repo_checks_are_skipped_without_one(self):
-        _, out, _ = self.doctor("--json")
-        checks = {c["name"]: c for c in json.loads(out)["checks"]}
-        self.assertTrue(checks["config repo"]["skipped"])
+        statuses = self.statuses()
+        self.assertEqual(statuses["config repo"], ("skipped", "the config folder isn't a git repo"))
         self.assertEqual(self.git.calls, [])
 
-    def test_migrations_problems(self):
+    def test_migrations(self):
         (self.config_dir / ".git").mkdir()
         (self.config_dir / "migrations.jsonl").write_text('{"id": "x"}\n')
-        self.assertIn("line 1", self.problems()["migrations"])
+        status, detail = self.statuses()["migrations"]
+        self.assertEqual(status, "problem")
+        self.assertIn("line 1", detail)
         (self.config_dir / "migrations.jsonl").write_text(
             '{"id": "x", "kind": "move", "path_from": "a", "path_to": "b"}\n')
-        self.assertIn("merge=union", self.problems()["migrations"])
+        self.assertEqual(self.statuses()["migrations"][0], "warning")
         (self.config_dir / ".gitattributes").write_text("migrations.jsonl merge=union\n")
-        self.assertNotIn("migrations", self.problems())
+        self.assertEqual(self.statuses()["migrations"], ("ok", "1, 0 handled here"))
 
-    def test_state_folder_not_writable(self):
-        with patch.object(ws.os, "access", return_value=False):
-            self.assertIn("can't be written", self.problems()["state folder"])
+    def test_a_fix_sits_under_its_check(self):
+        self.write({"workspace_root": str(self.root / "nowhere"), "repos": []})
+        lines = self.doctor()[1].splitlines()
+        i = next(i for i, l in enumerate(lines) if "workspace root" in l)
+        self.assertTrue(lines[i].startswith("[warning]  workspace root"), lines[i])
+        self.assertEqual(lines[i + 1].strip(), "Create it with: workspace init")
+        self.assertEqual(lines[i + 1].index("Create"), lines[i].index(str(self.root)))  # under the detail column
 
-    def test_human_report_lists_each_problem_with_its_fix(self):
-        self.write({"workspace_root": str(self.root / "nowhere"), "repos": [], "dotfiles": str(self.root / "dots")})
-        code, out, err = self.doctor()
-        self.assertEqual((code, out), (ws.EXIT_FAILED, ""))
-        self.assertTrue(err.startswith("2 problems with this machine's setup\n"), err)
-        self.assertIn("  workspace root: ", err)
-        self.assertIn("    Create it with: workspace init", err)
+    def test_problem_summary(self):
+        with patch.object(ws.shutil, "which", return_value=None):
+            self.write({"workspace_root": str(self.root / "nowhere"), "repos": []})
+            code, out, _ = self.doctor()
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertEqual(out.splitlines()[-1], "1 problem found, and 1 warning.")
+
+    def test_color_only_on_a_terminal(self):
+        tty = io.StringIO()
+        tty.isatty = lambda: True
+        with patch("subprocess.run", side_effect=self.git), redirect_stdout(tty):
+            ws.main(["doctor"])
+        self.assertIn("[\033[32mok\033[0m]", tty.getvalue())
+        for env, flag in (({"NO_COLOR": "1"}, []), ({}, ["--no-color"])):
+            plain = io.StringIO()
+            plain.isatty = lambda: True
+            with patch("subprocess.run", side_effect=self.git), patch.dict(os.environ, env), redirect_stdout(plain):
+                ws.main(["doctor", *flag])
+            self.assertNotIn("\033[", plain.getvalue())
+        self.assertNotIn("\033[", self.doctor()[1])  # not a terminal
 
     def test_doctor_changes_nothing(self):
         (self.config_dir / ".git").mkdir()

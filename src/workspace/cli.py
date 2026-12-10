@@ -2079,13 +2079,22 @@ def tilde_or_relative(path, base):
     return path.relative_to(base).as_posix() if inside(path, base) else tilde(path)
 
 
+# Colour for doctor's statuses (ADR-0022): only on a terminal, never with NO_COLOR or --no-color.
+# The word always carries the meaning; colour only adds to it.
+STATUS_COLORS = {"ok": "32", "warning": "33", "problem": "31", "skipped": "2"}
+
+
+def use_color(args):
+    return (sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+            and not getattr(args, "no_color", False))
+
+
 def cmd_doctor(args):
     """Check that the tool itself is set up correctly on this machine (ADR-0022). Changes nothing."""
     checks = []
 
-    def check(name, problem=None, fix=None, skipped=False):
-        checks.append({"name": name, "ok": problem is None and not skipped, "skipped": skipped,
-                       "problem": problem, "fix": fix})
+    def check(name, status, detail="", fix=None):
+        checks.append({"name": name, "status": status, "detail": detail, "fix": fix})
 
     def quietly(fn):
         """Run fn, turning a refusal into (None, its heading and first detail) instead of exiting."""
@@ -2102,103 +2111,133 @@ def cmd_doctor(args):
         result = subprocess.run(["git", "-C", str(CONFIG_DIR), *args], capture_output=True, text=True)
         return result.returncode, result.stdout
 
-    has_git = shutil.which("git") is not None
-    check("git", None if has_git else "git isn't installed, or isn't on PATH",
-          None if has_git else "Install git, for example with: brew install git")
+    git_path = shutil.which("git")
+    if git_path:
+        check("git", "ok", tilde(git_path))
+    else:
+        check("git", "problem", "git isn't installed, or isn't on PATH", "Install it, for example: brew install git")
 
-    config, problem = (None, f"no config at {CONFIG_FILE}") if not CONFIG_FILE.exists() else quietly(load_config)
-    check("config", problem and f"the config can't be used: {problem}",
-          problem and ("Create one with: workspace config init" if not CONFIG_FILE.exists()
-                       else "Fix it with: workspace config edit"))
+    if not CONFIG_FILE.exists():
+        config, problem = None, f"no config at {tilde(CONFIG_FILE)}"
+    else:
+        config, problem = quietly(load_config)
+    if problem:
+        check("config", "problem", problem,
+              "Create one with: workspace config init" if not CONFIG_FILE.exists() else "Fix it with: workspace config edit")
+    else:
+        check("config", "ok", tilde(CONFIG_FILE))
 
     machine, problem = quietly(lambda: get_machine_name(config or {}))
     if problem:
-        check("machine name", problem, "Fix it with: workspace config path, then edit config.local.json there")
+        check("machine name", "problem", problem, f"Fix {tilde(LOCAL_CONFIG_FILE)}")
     elif not machine:
-        check("machine name", "no machine name is set",
-              f"Set it with: echo '{{\"machine\": \"<name>\"}}' > {shlex.quote(str(LOCAL_CONFIG_FILE))}")
+        check("machine name", "problem", "none is set",
+              f"Set it with: echo '{{\"machine\": \"<name>\"}}' > {shlex.quote(tilde(LOCAL_CONFIG_FILE))}")
     else:
-        check("machine name")
+        check("machine name", "ok", machine)
 
     if config is None:
         for name in ("machine settings", "workspace root", "dotfiles"):
-            check(name, skipped=True)
+            check(name, "skipped", "needs a config")
     else:
         machines = config.get("machines", {})
-        if machine and machines and machine not in machines:
-            check("machine settings", f"this machine, {machine}, has no entry under machines in config.json, "
-                  f"while {', '.join(sorted(machines))} do",
+        if not machines:
+            check("machine settings", "ok", "no per-machine settings")
+        elif machine and machine not in machines:
+            check("machine settings", "warning", f"{machine} has no entry under machines, while {', '.join(sorted(machines))} do",
                   "Add one, or fix the name, with: workspace config edit")
         else:
-            check("machine settings")
+            check("machine settings", "ok", f"machines.{machine}" if machine else "")
         root = get_workspace_root(config)
-        check("workspace root", None if root.is_dir() else f"{root} doesn't exist, or isn't a folder",
-              None if root.is_dir() else "Create it with: workspace init")
+        if root.is_dir():
+            check("workspace root", "ok", tilde(root))
+        else:
+            check("workspace root", "warning", f"{tilde(root)} doesn't exist yet", "Create it with: workspace init")
         dotfiles = config.get("dotfiles")
-        missing = dotfiles and not Path(dotfiles).expanduser().exists()
-        check("dotfiles", f"dotfiles is set to {dotfiles}, which doesn't exist" if missing else None,
-              "Fix the path with workspace config edit, or remove dotfiles to have no link" if missing else None)
+        if not dotfiles:
+            check("dotfiles", "skipped", "not set, so no link")
+        elif Path(dotfiles).expanduser().exists():
+            check("dotfiles", "ok", tilde(Path(dotfiles).expanduser()))
+        else:
+            check("dotfiles", "warning", f"{dotfiles} doesn't exist",
+                  "Fix the path with workspace config edit, or remove dotfiles to have no link")
 
-    if has_git and config_is_repo():
-        code, remotes = git("remote")
+    if not git_path or not config_is_repo():
+        reason = "needs git" if not git_path else "the config folder isn't a git repo"
+        check("config repo", "skipped", reason)
+        check("local config kept local", "skipped", reason)
+    else:
+        config_dir = shlex.quote(tilde(CONFIG_DIR))
+        _, remotes = git("remote")
         _, changes = git("status", "--porcelain")
         _, unpushed = git("rev-list", "--count", "--branches", "--not", "--remotes")
+        changed, ahead = len(changes.splitlines()), int(unpushed.strip() or 0)
         if not remotes.strip():
-            check("config repo", "the config repo has no remote, so other machines can't get it",
-                  f"Add one with: git -C {shlex.quote(str(CONFIG_DIR))} remote add origin <url>")
-        elif changes.strip() or unpushed.strip() not in ("", "0"):
-            check("config repo", "the config repo has changes that aren't committed or pushed",
-                  f"See them with: git -C {shlex.quote(str(CONFIG_DIR))} status")
+            check("config repo", "warning", "no remote, so other machines can't get it",
+                  f"Add one with: git -C {config_dir} remote add origin <url>")
+        elif changed or ahead:
+            parts = [f"{changed} not committed" if changed else "", f"{ahead} not pushed" if ahead else ""]
+            check("config repo", "warning", ", ".join(x for x in parts if x),
+                  f"Look first, then commit and push: git -C {config_dir} status")
         else:
-            check("config repo")
+            check("config repo", "ok", "committed and pushed")
         tracked, _ = git("ls-files", "--error-unmatch", LOCAL_CONFIG_FILE.name)
         ignored, _ = git("check-ignore", "-q", LOCAL_CONFIG_FILE.name)
         if tracked == 0:
-            check("local config kept local", f"{LOCAL_CONFIG_FILE.name} is committed to the config repo, "
-                  "so every machine gets this machine's name",
-                  f"Stop tracking it with: git -C {shlex.quote(str(CONFIG_DIR))} rm --cached {LOCAL_CONFIG_FILE.name}, "
-                  "then add it to .gitignore")
+            check("local config kept local", "problem",
+                  f"{LOCAL_CONFIG_FILE.name} is committed, so every machine gets this one's name",
+                  f"Stop tracking it: git -C {config_dir} rm --cached {LOCAL_CONFIG_FILE.name}, then add it to .gitignore")
         elif ignored != 0:
-            check("local config kept local", f"{LOCAL_CONFIG_FILE.name} isn't in the config repo's .gitignore, "
-                  "so it could be committed by accident",
-                  f"Add it with: echo {LOCAL_CONFIG_FILE.name} >> {shlex.quote(str(CONFIG_DIR / '.gitignore'))}")
+            check("local config kept local", "warning", f"{LOCAL_CONFIG_FILE.name} isn't in .gitignore",
+                  f"Add it with: echo {LOCAL_CONFIG_FILE.name} >> {shlex.quote(tilde(CONFIG_DIR / '.gitignore'))}")
         else:
-            check("local config kept local")
-    else:
-        check("config repo", skipped=True)
-        check("local config kept local", skipped=True)
+            check("local config kept local", "ok", f"{LOCAL_CONFIG_FILE.name} is ignored")
 
-    if migrations_file().exists():
-        _, problem = quietly(read_migrations)
+    if not migrations_file().exists():
+        check("migrations", "skipped", "no migrations.jsonl yet")
+    else:
+        migrations, problem = quietly(read_migrations)
         attributes = CONFIG_DIR / ".gitattributes"
         rule = "migrations.jsonl merge=union"
         if problem:
-            check("migrations", problem, f"Fix the line in {migrations_file()}; git can show its history")
+            check("migrations", "problem", problem, f"Fix that line in {tilde(migrations_file())}; git can show its history")
         elif config_is_repo() and rule not in (attributes.read_text().splitlines() if attributes.exists() else []):
-            check("migrations", f".gitattributes lacks \"{rule}\", so two machines' moves can conflict",
-                  f"Add it with: echo '{rule}' >> {shlex.quote(str(attributes))}")
+            check("migrations", "warning", f".gitattributes lacks {rule}, so two machines' changes can conflict",
+                  f"Add it with: echo '{rule}' >> {shlex.quote(tilde(attributes))}")
         else:
-            check("migrations")
-    else:
-        check("migrations", skipped=True)
+            handled = handled_migrations()
+            check("migrations", "ok", f"{len(migrations)}, {len([m for m in migrations if m['id'] in handled])} handled here")
 
     state = MOVE_LOG.parent
-    existing = next((p for p in [state, *state.parents] if p.exists()), None)
-    writable = existing is not None and existing.is_dir() and os.access(existing, os.W_OK)
-    check("state folder", None if writable else f"{state} can't be written, so moves can't be logged",
-          None if writable else "Check its permissions, or set $XDG_STATE_HOME to a folder you can write")
-
-    problems = [c for c in checks if c["problem"]]
-    if args.json:
-        print(json.dumps({"checks": checks, "problems": len(problems)}, indent=2))
-    elif not problems:
-        say("Everything is set up correctly")
+    existing = next((d for d in [state, *state.parents] if d.exists()), None)
+    if existing is not None and existing.is_dir() and os.access(existing, os.W_OK):
+        check("state folder", "ok", tilde(state))
     else:
-        say(f"{count(len(problems), 'problem')} with this machine's setup")
-        for c in problems:
-            say()
-            say(f"  {c['name']}: {c['problem']}")
-            say(f"    {c['fix']}")
+        check("state folder", "problem", f"{tilde(state)} can't be written, so moves can't be logged",
+              "Check its permissions, or set $XDG_STATE_HOME to a folder you can write")
+
+    problems = [c for c in checks if c["status"] == "problem"]
+    warnings = [c for c in checks if c["status"] == "warning"]
+    if args.json:
+        print(json.dumps({"checks": checks, "problems": len(problems), "warnings": len(warnings)}, indent=2))
+    else:
+        color = use_color(args)
+        name_width = max(len("CHECK"), *(len(c["name"]) for c in checks))
+        status_width = max(len(s) for s in STATUS_COLORS) + 2
+        print(f"{'RESULT':{status_width}}  {'CHECK':{name_width}}  FOUND")
+        for c in checks:
+            word = f"\033[{STATUS_COLORS[c['status']]}m{c['status']}\033[0m" if color else c["status"]
+            token = f"[{word}]" + " " * (status_width - len(c["status"]) - 2)
+            print(f"{token}  {c['name']:{name_width}}  {c['detail']}".rstrip())
+            if c["fix"]:
+                print(f"{' ' * status_width}  {' ' * name_width}  {c['fix']}")
+        print()
+        if problems:
+            print(f"{count(len(problems), 'problem')} found" + (f", and {count(len(warnings), 'warning')}." if warnings else "."))
+        elif warnings:
+            print(f"All checks passed, with {count(len(warnings), 'warning')}.")
+        else:
+            print("All checks passed.")
     if problems:
         sys.exit(EXIT_FAILED)
 
@@ -2335,10 +2374,11 @@ EXIT CODES
 Check that workspace is set up correctly on this machine.
 
 USAGE
-  workspace doctor [--json]
+  workspace doctor [--json] [--no-color]
 
 FLAGS
   --json              Print every check and its result as JSON
+  --no-color          Don't color the results
   -h, --help          Show this
 
 EXAMPLES
@@ -2350,13 +2390,16 @@ NOTES
   root, the config repo (a remote, and nothing left uncommitted or unpushed),
   that config.local.json stays out of the config repo, migrations.jsonl and its
   .gitattributes rule, the dotfiles folder, and the folder the move log goes in.
-  Lists only problems, each with its fix. Changes nothing, and needs no network.
+  Lists every check as [ok], [warning], [problem] or [skipped], with what it
+  found, and the fix under any that didn't pass. Colors the results on a
+  terminal, unless NO_COLOR is set. Warnings don't change the exit code.
+  Changes nothing, and needs no network.
   Doesn't report on repos. For those:
     workspace status
     workspace validate
 
 EXIT CODES
-  0 everything is set up   1 problems found   2 bad usage
+  0 no problems, though there may be warnings   1 problems found   2 bad usage
 """,
     "status": """\
 Show what exists in the workspace, what is missing, and what isn't pushed.
@@ -2564,7 +2607,7 @@ USAGE = {
     "status": "workspace status [--json]",
     "pull": "workspace pull [<section>]",
     "validate": "workspace validate [--json]",
-    "doctor": "workspace doctor [--json]",
+    "doctor": "workspace doctor [--json] [--no-color]",
     "scan": "workspace scan [--json]",
     "move": "workspace move <from> <to> [--dry-run] [--force] [--json]",
     "migrate": "workspace migrate [--dry-run] [--json]",
@@ -2639,6 +2682,7 @@ def build_parser():
 
     doctor_parser = add("doctor")
     doctor_parser.add_argument("--json", action="store_true")
+    doctor_parser.add_argument("--no-color", action="store_true")
 
     scan_parser = add("scan")
     scan_parser.add_argument("--json", action="store_true")
