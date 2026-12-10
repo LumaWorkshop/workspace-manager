@@ -22,6 +22,7 @@ SAFETY ARCHITECTURE:
 """
 
 import argparse
+import importlib.util
 import io
 import json
 import os
@@ -1335,6 +1336,81 @@ class TestExternalCode(SafeTestCase):
             with patch.object(ws, "CONFIG_FILE", config_file), redirect_stderr(f):
                 ws.cmd_validate(MagicMock(json=False))  # warnings only: no SystemExit
             self.assertIn("Missing external-code/CLAUDE.md", f.getvalue())
+
+
+def load_find_old_path():
+    path = Path(__file__).resolve().parent.parent / "plugins/workspace/scripts/find-old-path.py"
+    spec = importlib.util.spec_from_file_location("find_old_path", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestFindOldPath(SafeTestCase):
+    """The skill's search for a moved folder's old path outside it (ADR-0018, layer 2)."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.home = Path(self._tmp.name)
+        self.old = self.home / "Work Space/code/org-1/app"
+        self.new = self.home / "Work Space/code/org-2/app"
+        self.fop = load_find_old_path()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+        super().tearDown()
+
+    def put(self, rel, data):
+        path = self.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+    def run_search(self, *extra):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(self.fop.main([str(self.old), "--new", str(self.new), "--home", str(self.home),
+                                            "--no-crontab", "--json", *extra]), 0)
+        data = json.loads(out.getvalue())
+        return {h["file"].replace(str(self.home) + "/", ""): h for g in data["groups"] for h in g["hits"]}
+
+    def test_finds_every_form_of_the_path_where_tools_keep_state(self):
+        dashed = str(self.old).replace("/", "-").replace(".", "-")
+        self.put(".config/tool/state.json", '{"recent": "%s"}' % self.old)
+        self.put("Library/Application Support/Editor/storage.json",
+                 "file://" + str(self.old).replace(" ", "%20"))
+        self.put(".agent/projects/%s/session.jsonl" % dashed, "{}")
+        self.put(".toolrc", "cd ~" + str(self.old)[len(str(self.home)):])
+        self.put(".local/share/tool/db", b"\0\0binary " + str(self.old).encode())
+        self.put(".local/state/tool/escaped.json", str(self.old).replace("/", "\\/"))
+        hits = self.run_search()
+        self.assertEqual(hits[".config/tool/state.json"]["form"], "path")
+        self.assertEqual(hits["Library/Application Support/Editor/storage.json"]["form"], "file URL")
+        self.assertEqual(hits[".agent/projects/" + dashed]["where"], "name")
+        self.assertEqual(hits[".toolrc"]["form"], "~ path")
+        self.assertTrue(hits[".local/share/tool/db"]["binary"])
+        self.assertEqual(hits[".local/state/tool/escaped.json"]["form"], "JSON-escaped")
+
+    def test_skips_caches_logs_and_the_folders_themselves(self):
+        for rel in (".cache/x", ".npm/x", "Library/Application Support/App/logs/x",
+                    "Work Space/code/org-1/app/notes.md", "Work Space/code/org-2/app/notes.md"):
+            self.put(rel, str(self.old))
+        self.assertEqual(self.run_search(), {})
+
+    def test_crontab(self):
+        with patch.object(self.fop.subprocess, "run", return_value=MagicMock(returncode=0, stdout=b"* * * * * " + str(self.old).encode())):
+            hits, _ = self.fop.search(self.old, self.home, [self.old])
+        self.assertEqual(hits, [{"file": "crontab", "form": "path", "where": "content", "binary": False}])
+
+    def test_refuses_a_relative_path(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            self.fop.main(["code/org-1/app", "--home", str(self.home), "--no-crontab"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_never_writes(self):
+        self.put(".config/tool/state.json", str(self.old))
+        before = {p: p.stat().st_mtime_ns for p in self.home.rglob("*")}
+        self.run_search()
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.home.rglob("*")})
 
 
 class TestPlugin(SafeTestCase):
