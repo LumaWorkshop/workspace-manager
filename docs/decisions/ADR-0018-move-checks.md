@@ -46,15 +46,17 @@ to break. `workspace move` reports them as findings, like the existing five, and
 `--force` accepts them. They're facts about the folder, so they're deterministic
 and tested. A starting set, extended as moves show what's missing:
 
-| Marker | Finding |
+| Marker | Finding (`kind`) |
 | --- | --- |
-| `docker-compose.yml`, `compose.yaml` | the Compose project name comes from the folder name, so containers and volumes are left behind |
-| `go.work`, or `replace` with an absolute path in `go.mod` | the path in it breaks |
-| `mise.toml`, `.mise.toml` | mise trust is per path |
-| a `gitdir:` rule in the user's git config that matches the old path | commit identity may change |
+| a Compose file at the folder's top, with no `name:` of its own, when the folder is renamed | `compose`: the project is named after the folder, so its containers and volumes are left behind |
+| `go.work` or `go.mod` with a relative path that leads out of the folder, such as `../shared` | `outside-ref`: it points somewhere else once the folder moves |
+| `mise.toml`, `.mise.toml` and their `.local` variants | `mise`: mise trusts config files by path |
+| an `includeIf "gitdir:"` rule in git's global config that matches a repo's old path but not its new one, or the reverse | `identity`: commits may use another name or email |
 
 The `absolute-path` check already covers any other file in the folder that
-contains the old path.
+contains the old path, including an absolute `replace` in `go.mod`. The
+`identity` check reads git's own config through `git config`, which is git's,
+not another tool's internals.
 
 ### 2. A search for the old path, in the skill
 
