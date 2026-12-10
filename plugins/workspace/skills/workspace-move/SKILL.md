@@ -35,6 +35,9 @@ These come first, and no step below overrides them.
 - Moving a repo to another org folder doesn't move it on its host. If the
   person also wants it transferred or renamed on GitHub, Forgejo or elsewhere,
   that's a separate host change (see step 6).
+- **Ask once which editors and AI tools they use** with these folders. Some
+  tools keep state the search in step 2 can't read, and the answer tells you
+  which ones to check by their documentation.
 
 ## 2. Dry-run every move
 
@@ -46,6 +49,21 @@ Show the person each finding from the record's `findings` list, in plain words,
 with the repair you'd offer for it (see step 4). A move with no findings can go
 ahead on their yes. A move with findings needs `--force`, and only after they've
 accepted those specific findings.
+
+Then **search for the old path outside the folder.** Most of what a move breaks
+is some tool that saved the path:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/find-old-path.py" <absolute old path>
+```
+
+It's read-only, and looks where tools keep state (`~/.config`,
+`~/.local/share`, `~/Library/Application Support`, hidden folders and dotfiles
+in the home folder, LaunchAgents, crontab) for every form a path takes. It
+groups hits by the folder they're in. For each group, work out which tool owns
+it, from the folder's name and that tool's current documentation, and tell the
+person what the move will do to it. Report a group you can't identify as
+unknown. Never drop it.
 
 ## 3. Move
 
@@ -59,8 +77,8 @@ person the undo command the move printed.
 
 ## 4. Repair what the move broke
 
-Go through every finding, and check for agent state even when there were no
-findings. For each repair: say what's broken, show the commands, ask, run them,
+Go through every finding and every search hit, and check for agent state even
+when there were neither. For each repair: say what's broken, show the commands, ask, run them,
 then **check the result** and report it.
 
 ### A Python virtual environment (`venv`)
@@ -100,6 +118,46 @@ Show each file and the lines with the old path. Offer to replace it with the
 new path, one file at a time, showing the change. Skip anything generated or
 vendored unless the person asks.
 
+### A Compose project named after the folder (`compose`)
+
+Compose names a project after its folder, so renaming the folder starts a new,
+empty project and leaves the old containers and volumes behind. Before the
+move, offer to add `name: <old folder name>` to the Compose file, which keeps
+the project as it is. Or, with the person's yes, stop the project
+(`docker compose down`, never with `-v`, which deletes volumes) and start it
+again at the new path.
+
+### Paths leading out of the folder (`outside-ref`)
+
+A `go.work` or `go.mod` refers to a folder outside this one by relative path,
+such as `../shared`. Show where it pointed and where it points now, and offer to
+fix the path. Then check with `go build ./...` or `go work sync`.
+
+### mise config (`mise`)
+
+mise trusts config files by path. Offer `mise trust` in the new folder, after
+showing the person the file.
+
+### Commit identity (`identity`)
+
+A git `includeIf "gitdir:"` rule chose this repo's name and email by its folder,
+and the move changes which rule applies. Show `git config user.email` in the
+repo before and after the move. If it changed and the person didn't want that,
+offer `git config user.email <address>` in that repo, or a rule for the new
+folder in their git config, and show the change first.
+
+### Other tools that saved the old path
+
+For each group the search found, using that tool's current documentation:
+- **Settings and config files** with the path: offer to replace it, one file at
+  a time, showing the change.
+- **History and recent lists,** such as an editor's recent projects or a
+  shell's directory history: usually harmless. Say so, and leave them unless the
+  person asks.
+- **Binary databases and files you can't read safely:** never edit them. Say
+  which tool owns them and what the person can do in that tool.
+- **The `workspace` move log** always records the old path. That's expected.
+
 ### AI agent history and memory
 
 Agent tools often key their history, memory and trust settings by a project's
@@ -121,6 +179,20 @@ person uses may need the same.
 5. Tell the person that Claude Code may ask them to trust the folder again at
    the new path, and that the old folder can go once `claude --resume` works
    from the new one.
+
+### Check the move worked
+
+- **Search again,** leaving out the new folder:
+  `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/find-old-path.py" <old path> --new <new path>`.
+  Every hit left is either a repair that was missed, or something the person
+  chose to keep, such as an agent folder's original next to its copy.
+- **Offer to run the project's own quick checks,** chosen from what's in the
+  folder: `git status` always, and with the person's yes a build or the tests
+  (for example `uv run pytest`, `npm test`, `go build ./...`). That catches
+  breakage that leaves no path behind.
+- **Say what nothing here can see:** state stored under a hash of the path
+  (such as VS Code's per-folder storage), macOS aliases and Finder favorites,
+  and the person's other machines.
 
 ## 5. Keep config in step
 

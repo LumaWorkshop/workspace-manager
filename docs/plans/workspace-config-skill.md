@@ -114,6 +114,12 @@ only for findings the person accepts), then, for every move:
   have sessions but no `memory/` folder. Folder trust is kept per path in
   `~/.claude.json`, so it may be asked again; the skill doesn't touch it.
 
+**ADR-0018's checks** came next: `workspace move` finds Compose, mise, Go and
+git identity problems, and `plugins/workspace/scripts/find-old-path.py`
+searches for the old path where tools keep state, before and after each move.
+Its first run on a real move found VS Code, zoxide, a uv tool install, Docker
+build history and vim's history, as well as the agent's own folders.
+
 **Tests:** `TestPlugin` checks the manifests agree, each skill has a name and
 description, and every `workspace` command a skill offers parses. The skill's
 behavior isn't tested automatically yet.
