@@ -1,11 +1,14 @@
 """Workspace manager — bootstrap and maintain ~/Workspace/ across machines."""
 
 import argparse
+import contextlib
 import copy
+import io
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -2013,6 +2016,130 @@ def cmd_status(args):
             say(f"  {r['path']:{width}}  {describe_sync(r)}")
 
 
+def cmd_doctor(args):
+    """Check that the tool itself is set up correctly on this machine (ADR-0022). Changes nothing."""
+    checks = []
+
+    def check(name, problem=None, fix=None, skipped=False):
+        checks.append({"name": name, "ok": problem is None and not skipped, "skipped": skipped,
+                       "problem": problem, "fix": fix})
+
+    def quietly(fn):
+        """Run fn, turning a refusal into (None, its heading and first detail) instead of exiting."""
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                return fn(), None
+        except SystemExit:
+            lines = err.getvalue().strip().splitlines() or ["it couldn't run"]
+            detail = lines[1].strip() if len(lines) > 1 and lines[1].startswith("  ") else ""
+            return None, lines[0] + (f" ({detail})" if detail else "")
+
+    def git(*args):
+        result = subprocess.run(["git", "-C", str(CONFIG_DIR), *args], capture_output=True, text=True)
+        return result.returncode, result.stdout
+
+    has_git = shutil.which("git") is not None
+    check("git", None if has_git else "git isn't installed, or isn't on PATH",
+          None if has_git else "Install git, for example with: brew install git")
+
+    config, problem = (None, f"no config at {CONFIG_FILE}") if not CONFIG_FILE.exists() else quietly(load_config)
+    check("config", problem and f"the config can't be used: {problem}",
+          problem and ("Create one with: workspace config init" if not CONFIG_FILE.exists()
+                       else "Fix it with: workspace config edit"))
+
+    machine, problem = quietly(lambda: get_machine_name(config or {}))
+    if problem:
+        check("machine name", problem, "Fix it with: workspace config path, then edit config.local.json there")
+    elif not machine:
+        check("machine name", "no machine name is set",
+              f"Set it with: echo '{{\"machine\": \"<name>\"}}' > {shlex.quote(str(LOCAL_CONFIG_FILE))}")
+    else:
+        check("machine name")
+
+    if config is None:
+        for name in ("machine settings", "workspace root", "dotfiles"):
+            check(name, skipped=True)
+    else:
+        machines = config.get("machines", {})
+        if machine and machines and machine not in machines:
+            check("machine settings", f"this machine, {machine}, has no entry under machines in config.json, "
+                  f"while {', '.join(sorted(machines))} do",
+                  "Add one, or fix the name, with: workspace config edit")
+        else:
+            check("machine settings")
+        root = get_workspace_root(config)
+        check("workspace root", None if root.is_dir() else f"{root} doesn't exist, or isn't a folder",
+              None if root.is_dir() else "Create it with: workspace init")
+        dotfiles = config.get("dotfiles")
+        missing = dotfiles and not Path(dotfiles).expanduser().exists()
+        check("dotfiles", f"dotfiles is set to {dotfiles}, which doesn't exist" if missing else None,
+              "Fix the path with workspace config edit, or remove dotfiles to have no link" if missing else None)
+
+    if has_git and config_is_repo():
+        code, remotes = git("remote")
+        _, changes = git("status", "--porcelain")
+        _, unpushed = git("rev-list", "--count", "--branches", "--not", "--remotes")
+        if not remotes.strip():
+            check("config repo", "the config repo has no remote, so other machines can't get it",
+                  f"Add one with: git -C {shlex.quote(str(CONFIG_DIR))} remote add origin <url>")
+        elif changes.strip() or unpushed.strip() not in ("", "0"):
+            check("config repo", "the config repo has changes that aren't committed or pushed",
+                  f"See them with: git -C {shlex.quote(str(CONFIG_DIR))} status")
+        else:
+            check("config repo")
+        tracked, _ = git("ls-files", "--error-unmatch", LOCAL_CONFIG_FILE.name)
+        ignored, _ = git("check-ignore", "-q", LOCAL_CONFIG_FILE.name)
+        if tracked == 0:
+            check("local config kept local", f"{LOCAL_CONFIG_FILE.name} is committed to the config repo, "
+                  "so every machine gets this machine's name",
+                  f"Stop tracking it with: git -C {shlex.quote(str(CONFIG_DIR))} rm --cached {LOCAL_CONFIG_FILE.name}, "
+                  "then add it to .gitignore")
+        elif ignored != 0:
+            check("local config kept local", f"{LOCAL_CONFIG_FILE.name} isn't in the config repo's .gitignore, "
+                  "so it could be committed by accident",
+                  f"Add it with: echo {LOCAL_CONFIG_FILE.name} >> {shlex.quote(str(CONFIG_DIR / '.gitignore'))}")
+        else:
+            check("local config kept local")
+    else:
+        check("config repo", skipped=True)
+        check("local config kept local", skipped=True)
+
+    if migrations_file().exists():
+        _, problem = quietly(read_migrations)
+        attributes = CONFIG_DIR / ".gitattributes"
+        rule = "migrations.jsonl merge=union"
+        if problem:
+            check("migrations", problem, f"Fix the line in {migrations_file()}; git can show its history")
+        elif config_is_repo() and rule not in (attributes.read_text().splitlines() if attributes.exists() else []):
+            check("migrations", f".gitattributes lacks \"{rule}\", so two machines' moves can conflict",
+                  f"Add it with: echo '{rule}' >> {shlex.quote(str(attributes))}")
+        else:
+            check("migrations")
+    else:
+        check("migrations", skipped=True)
+
+    state = MOVE_LOG.parent
+    existing = next((p for p in [state, *state.parents] if p.exists()), None)
+    writable = existing is not None and existing.is_dir() and os.access(existing, os.W_OK)
+    check("state folder", None if writable else f"{state} can't be written, so moves can't be logged",
+          None if writable else "Check its permissions, or set $XDG_STATE_HOME to a folder you can write")
+
+    problems = [c for c in checks if c["problem"]]
+    if args.json:
+        print(json.dumps({"checks": checks, "problems": len(problems)}, indent=2))
+    elif not problems:
+        say("Everything is set up correctly")
+    else:
+        say(f"{count(len(problems), 'problem')} with this machine's setup")
+        for c in problems:
+            say()
+            say(f"  {c['name']}: {c['problem']}")
+            say(f"    {c['fix']}")
+    if problems:
+        sys.exit(EXIT_FAILED)
+
+
 TAGLINE = "An opinionated system for organizing workspaces and projects across machines."
 
 # Help pages follow the command-line-interface bundle's style guide:
@@ -2039,6 +2166,7 @@ REORGANIZE
 
 GETTING STARTED
   init                Create the directory tree and clone repos
+  doctor              Check that workspace is set up correctly on this machine
   help                Show help for a command
 
 FLAGS
@@ -2139,6 +2267,33 @@ EXIT CODES
   0 fine, including a repo already added or already absent
   1 a clone or download failed, or a config or repo is in the way
   2 bad usage, or no config to show, edit, or change
+""",
+    "doctor": """\
+Check that workspace is set up correctly on this machine.
+
+USAGE
+  workspace doctor [--json]
+
+FLAGS
+  --json              Print every check and its result as JSON
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace doctor
+  $ workspace doctor --json
+
+NOTES
+  Checks git, the config, this machine's name and its settings, the workspace
+  root, the config repo (a remote, and nothing left uncommitted or unpushed),
+  that config.local.json stays out of the config repo, migrations.jsonl and its
+  .gitattributes rule, the dotfiles folder, and the folder the move log goes in.
+  Lists only problems, each with its fix. Changes nothing, and needs no network.
+  Doesn't report on repos. For those:
+    workspace status
+    workspace validate
+
+EXIT CODES
+  0 everything is set up   1 problems found   2 bad usage
 """,
     "status": """\
 Show what exists in the workspace, what is missing, and what isn't pushed.
@@ -2344,6 +2499,7 @@ USAGE = {
     "status": "workspace status [--json]",
     "pull": "workspace pull [<section>]",
     "validate": "workspace validate [--json]",
+    "doctor": "workspace doctor [--json]",
     "scan": "workspace scan [--json]",
     "move": "workspace move <from> <to> [--dry-run] [--force] [--json]",
     "migrate": "workspace migrate [--dry-run] [--json]",
@@ -2416,6 +2572,9 @@ def build_parser():
     validate_parser = add("validate")
     validate_parser.add_argument("--json", action="store_true")
 
+    doctor_parser = add("doctor")
+    doctor_parser.add_argument("--json", action="store_true")
+
     scan_parser = add("scan")
     scan_parser.add_argument("--json", action="store_true")
 
@@ -2459,6 +2618,8 @@ def main(argv=None):
         cmd_pull(args)
     elif args.command == "validate":
         cmd_validate(args)
+    elif args.command == "doctor":
+        cmd_doctor(args)
     elif args.command == "scan":
         cmd_scan(args)
     elif args.command == "move":
