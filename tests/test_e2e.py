@@ -266,10 +266,15 @@ class TestEndToEnd(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertIn("Your other machines replay it once the config repo is pushed.", err)
             [migration] = [json.loads(l) for l in (cfg_a / "migrations.jsonl").read_text().splitlines()]
+            code, out, _ = run(env_a, "doctor", "--json")
+            problems = {c["name"]: c["problem"] for c in json.loads(out)["checks"] if c["problem"]}
+            self.assertEqual((code, list(problems)), (1, ["config repo"]))
             self.assertEqual((migration["path_from"], migration["machine"]), ("code/personal/app", "a"))
             git_in(env_a, cfg_a, "add", "-A")
             git_in(env_a, cfg_a, "commit", "-qm", "Move app")
             git_in(env_a, cfg_a, "push", "-q", "origin", "HEAD")
+            code, _, err = run(env_a, "doctor")
+            self.assertEqual(code, 0, err)
 
         git_in(env_b, cfg_b, "pull", "-q")
         with self.subTest("machine B is told a move is waiting, and sees it in a dry run"):

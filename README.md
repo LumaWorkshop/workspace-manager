@@ -104,6 +104,7 @@ Then ask Claude to move a repo, or run `/workspace:workspace-move`.
 | **Workspace** | |
 | `workspace init` | Create directory tree and clone repos (requires config) |
 | `workspace init --dry-run` | Preview what init would do |
+| `workspace doctor` | Check that workspace is set up correctly on this machine: git, config, machine name, the config repo, and more, with a fix for each problem ([ADR-0022](docs/decisions/ADR-0022-doctor.md)) |
 | `workspace status` | Show what exists, what's missing, and each repo's work that's only on this machine: uncommitted, unpushed, stashed ([ADR-0021](docs/decisions/ADR-0021-status-sync-state.md)) |
 | `workspace pull` | Pull latest changes for all repos (excludes studio) |
 | `workspace pull <section>` | Pull only repos in a specific section (code, external-code, notebooks, knowledge) |
