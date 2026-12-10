@@ -2932,7 +2932,7 @@ class TestDoctor(ConfigFileTestCase):
         i = next(i for i, l in enumerate(lines) if "workspace root" in l)
         self.assertTrue(lines[i].startswith("  [warning]  workspace root"), lines[i])
         self.assertEqual(lines[i + 1].strip(), "Create it with: workspace init")
-        self.assertEqual(lines[i + 1].index("Create"), lines[i].index(str(self.root)[:5]) if False else lines[i + 1].index("Create"))
+        self.assertEqual(lines[i + 1].index("Create"), lines[i].index(str(self.root)))  # under the detail column
 
     def test_problem_summary(self):
         with patch.object(ws.shutil, "which", return_value=None):
