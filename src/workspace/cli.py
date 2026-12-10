@@ -12,6 +12,7 @@ import time
 import uuid
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from importlib import metadata, resources
 from pathlib import Path
@@ -1885,8 +1886,57 @@ def cmd_validate(args):
         sys.exit(EXIT_FAILED)
 
 
+SYNC_WORKERS = 8
+
+
+def repo_sync(path):
+    """Work in a clone that exists only on this machine, from local git state (ADR-0021).
+
+    Returns uncommitted, unpushed, no_upstream, stashes and remote, or None when
+    git can't read the clone. Never fetches.
+    """
+    def lines(*args):
+        result = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise OSError(result.stderr.strip())
+        return [line for line in result.stdout.splitlines() if line.strip()]
+
+    try:
+        uncommitted = len(lines("status", "--porcelain"))
+        unpushed = no_upstream = 0
+        for line in lines("for-each-ref", "--format=%(upstream)\t%(upstream:track)", "refs/heads"):
+            upstream, _, track = line.partition("\t")
+            if not upstream or "gone" in track:
+                no_upstream += 1
+            else:
+                match = re.search(r"ahead (\d+)", track)
+                unpushed += int(match.group(1)) if match else 0
+        stashes = len(lines("stash", "list"))
+        remote = bool(lines("remote"))
+    except OSError:
+        return None
+    return {"uncommitted": uncommitted, "unpushed": unpushed, "no_upstream": no_upstream,
+            "stashes": stashes, "remote": remote}
+
+
+def describe_sync(sync):
+    """'11 uncommitted, 1 stash', or '' when nothing is only on this machine."""
+    parts = []
+    if sync["uncommitted"]:
+        parts.append(f"{sync['uncommitted']} uncommitted")
+    if sync["unpushed"]:
+        parts.append(f"{sync['unpushed']} unpushed")
+    if sync["no_upstream"]:
+        parts.append(f"{sync['no_upstream']} {'branch' if sync['no_upstream'] == 1 else 'branches'} with no upstream")
+    if sync["stashes"]:
+        parts.append(f"{sync['stashes']} {'stash' if sync['stashes'] == 1 else 'stashes'}")
+    if not sync["remote"]:
+        parts.append("no remote")
+    return ", ".join(parts)
+
+
 def cmd_status(args):
-    """Show workspace status: what exists, what's missing."""
+    """Show workspace status: what exists, what's missing, and what isn't pushed."""
     config = load_config()
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
@@ -1916,6 +1966,14 @@ def cmd_status(args):
             entry["mode"] = external_mode(repo)
         repos.append(entry)
 
+    # Work only on this machine, read in parallel from local git state (ADR-0021)
+    clones = [r for r in repos if (workspace_root / r["path"] / ".git").exists()]
+    with ThreadPoolExecutor(max_workers=SYNC_WORKERS) as pool:
+        for entry, sync in zip(clones, pool.map(lambda r: repo_sync(workspace_root / r["path"]), clones)):
+            if sync is not None:
+                entry.update(sync)
+    unsynced = [r for r in repos if "remote" in r and describe_sync(r)]
+
     machine = get_machine_name(config)
     config_repo = str(CONFIG_DIR.resolve()) if (CONFIG_DIR / ".git").exists() else None
     if args.json:
@@ -1926,6 +1984,7 @@ def cmd_status(args):
             "config_repo": config_repo,
             "directories": directories,
             "repos": repos,
+            "unsynced": len(unsynced),
         }, indent=2))
         return
 
@@ -1939,7 +1998,14 @@ def cmd_status(args):
     print()
     for r in repos:
         mode = f"  {r['mode']}" if "mode" in r else ""
-        print(f"  {r['path']:50s} {r['status'].replace('missing', 'MISSING')}{mode}")
+        sync = f"  {describe_sync(r)}" if "remote" in r and describe_sync(r) else ""
+        print(f"  {r['path']:50s} {r['status'].replace('missing', 'MISSING')}{mode}{sync}")
+    if unsynced:
+        width = max(len(r["path"]) for r in unsynced)
+        say()
+        say("Only on this machine:")
+        for r in unsynced:
+            say(f"  {r['path']:{width}}  {describe_sync(r)}")
 
 
 TAGLINE = "An opinionated system for organizing workspaces and projects across machines."
@@ -2070,7 +2136,7 @@ EXIT CODES
   2 bad usage, or no config to show, edit, or change
 """,
     "status": """\
-Show what exists in the workspace and what is missing.
+Show what exists in the workspace, what is missing, and what isn't pushed.
 
 USAGE
   workspace status [--json]
@@ -2084,7 +2150,12 @@ EXAMPLES
   $ workspace status --json
 
 NOTES
-  Reports missing items but still exits 0. To fail on them:
+  For each cloned repo, shows work that exists only on this machine:
+  uncommitted changes, commits not pushed, branches with no upstream, stashes,
+  or no remote at all. Ends by listing those repos. Reads only local git
+  state and never fetches, so "not pushed" is as of the last fetch or pull.
+  Reports missing items and unpushed work but still exits 0. To fail on
+  missing items:
     workspace validate
   From 1.0.0, the --json output only ever gains fields.
 
