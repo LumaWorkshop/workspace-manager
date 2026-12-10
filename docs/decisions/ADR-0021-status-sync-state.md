@@ -54,8 +54,11 @@ Like `git status`, it shows only what needs attention, with one line when
 nothing does:
 
 ```
-macbook-personal · ~/Workspace · config repo: code/personal/workspace-config
-64 repos: 41 fine · 22 with local work · 1 missing · all 6 folders present
+machine:         macbook-personal
+workspace root:  ~/Workspace
+config repo:     code/personal/workspace-config
+repos:           64: 41 fine, 22 with local work, 1 missing
+folders:         all 6 present
 
 Missing, clone with workspace init
   code/org-1/new-tool
@@ -71,13 +74,16 @@ Local work                         changed  unpushed  behind  stash  branches
 ```
 
 ```
-macbook-personal · ~/Workspace · config repo: code/personal/workspace-config
-All 64 repos are cloned, committed and pushed.
+machine:         macbook-personal
+workspace root:  ~/Workspace
+config repo:     code/personal/workspace-config
+repos:           all 64 cloned, committed and pushed
+folders:         all 6 present
 ```
 
-- **A header line:** machine, workspace root, and the config repo or folder.
-- **A counts line.** Top-level folders are named only when one is missing or
-  skipped.
+- **A header of labelled lines, values aligned:** machine, workspace root, the
+  config repo or folder, the repo counts, and the top-level folders, named only
+  when one is missing or skipped.
 - **Missing repos** come first, with the command that clones them.
 - **Local work** is a table of full paths, sorted by path, with one column per
   count and blanks for zero. The name column is as wide as the longest path.

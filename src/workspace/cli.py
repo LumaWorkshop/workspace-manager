@@ -2015,22 +2015,27 @@ def cmd_status(args):
         }, indent=2))
         return
 
-    # Header: where this is, then the counts
+    # Header: labelled lines, values aligned
     if config_repo and inside(Path(config_repo), workspace_root):
-        config_where = f"config repo: {Path(config_repo).relative_to(workspace_root).as_posix()}"
+        config_label, config_value = "config repo", Path(config_repo).relative_to(workspace_root).as_posix()
     else:
-        config_where = f"config {'repo' if config_repo else 'folder'}: {tilde(config_repo or CONFIG_DIR)}"
-    print(f"{machine or 'no machine name'} · {tilde(workspace_root)} · {config_where}")
+        config_label, config_value = ("config repo" if config_repo else "config folder"), tilde(config_repo or CONFIG_DIR)
     off = [f"{d['name']} {d['status']}" for d in directories if d["status"] != "ok"]
-    folders = f"folders: {', '.join(off)}" if off else f"all {len(directories)} folders present"
     fine = len(repos) - len(unsynced) - len(missing)
-
     if not unsynced and not missing:
-        print(f"All {count(len(repos), 'repo')} {'is' if len(repos) == 1 else 'are'} cloned, committed and pushed."
-              + ("" if not off else f" {folders[0].upper()}{folders[1:]}."))
+        repo_summary = f"all {len(repos)} cloned, committed and pushed"
     else:
-        print(f"{count(len(repos), 'repo')}: {fine} fine · {len(unsynced)} with local work · "
-              f"{len(missing)} missing · {folders}")
+        repo_summary = f"{len(repos)}: {fine} fine, {len(unsynced)} with local work, {len(missing)} missing"
+    header = [
+        ("machine", machine or "not set"),
+        ("workspace root", tilde(workspace_root)),
+        (config_label, config_value),
+        ("repos", repo_summary),
+        ("folders", ", ".join(off) if off else f"all {len(directories)} present"),
+    ]
+    label_width = max(len(label) for label, _ in header) + 1
+    for label, value in header:
+        print(f"{label + ':':{label_width}}  {value}")
 
     if missing:
         print()
