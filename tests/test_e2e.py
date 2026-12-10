@@ -250,7 +250,7 @@ class TestEndToEnd(unittest.TestCase):
 
         git_in(env_b, cfg_b, "pull", "-q")
         with self.subTest("machine B is told a move is waiting, and sees it in a dry run"):
-            self.assertIn("1 move from other machines is waiting", run(env_b, "pull")[2])
+            self.assertIn("1 change from other machines is waiting", run(env_b, "pull")[2])
             code, out, _ = run(env_b, "migrate", "--dry-run", "--json")
             self.assertEqual([m["state"] for m in json.loads(out)["migrations"]], ["pending"])
             self.assertTrue((home_b / "Workspace/code/personal/app").is_dir())

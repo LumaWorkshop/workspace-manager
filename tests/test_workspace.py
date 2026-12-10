@@ -117,9 +117,10 @@ def tearDownModule():
     _guard_config_dir.cleanup()
 
 
-def config_args(action, target=None, path=None, mode=None, upstream=None):
+def config_args(action, target=None, path=None, mode=None, upstream=None, value=None):
     """Arguments for cmd_config, as argparse would build them."""
-    return argparse.Namespace(config_action=action, target=target, path=path, mode=mode, upstream=upstream)
+    return argparse.Namespace(config_action=action, target=target, value=value, path=path, mode=mode,
+                              upstream=upstream)
 
 
 def make_config(tmpdir, **overrides):
@@ -1874,7 +1875,7 @@ class TestDrift(ConfigFileTestCase):
         self.assertIn("Remote changed: code/org-1/app has origin git@x:org-2/app.git, config has git@x:org-1/app.git",
                       json.loads(out)["errors"])
         _, _, err = self.run_cli(["validate"], remotes)
-        self.assertIn("  workspace config add git@x:org-2/app.git --path code/org-1/app\n", err)
+        self.assertIn("  workspace config set-url code/org-1/app git@x:org-2/app.git\n", err)
         self.assertIn(f"remote set-url origin git@x:org-1/app.git", err)
         self.assert_commands_parse(err)
 
@@ -2434,7 +2435,7 @@ class TestMigrations(TestMove):
         self.from_elsewhere(("scratch/a", "scratch/b"))
         self.make("scratch/a")
         _, _, err = self.run_cli(["pull"])
-        self.assertIn("1 move from other machines is waiting. See them with:\n  workspace migrate --dry-run", err)
+        self.assertIn("1 change from other machines is waiting. See them with:\n  workspace migrate --dry-run", err)
 
     def test_mark_handled_keeps_other_settings(self):
         (self.config_dir / "config.local.json").write_text('{"machine": "here", "other": 1}')
