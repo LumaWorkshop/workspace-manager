@@ -74,3 +74,5 @@ unrelated cases.
 | [ADR-0018 Check a move in three layers: known markers, a search for the old path, and trying it](ADR-0018-move-checks.md) | draft |
 | [ADR-0019 Share moves between machines as migrations in the config repo, replayed by checking the disk](ADR-0019-move-migrations.md) | draft |
 | [ADR-0020 Change a repo's URL with workspace config set-url, recorded as a migration for the other machines](ADR-0020-set-url.md) | draft |
+| [ADR-0021 workspace status shows each repo's unsaved and unpushed work, offline](ADR-0021-status-sync-state.md) | draft |
+| [ADR-0022 workspace doctor checks that the tool itself is set up correctly on this machine](ADR-0022-doctor.md) | draft |
