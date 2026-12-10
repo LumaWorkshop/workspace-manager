@@ -3016,7 +3016,7 @@ class TestSchemaVersion(ConfigFileTestCase):
         code, err = self.status_code()
         self.assertEqual(code, ws.EXIT_CANNOT_RUN)
         self.assertIn("written by a newer workspace-manager", err)
-        self.assertIn("  uv tool upgrade workspace-manager", err)
+        self.assertIn("Upgrade it with uv tool upgrade workspace-manager", err)
 
     def test_a_version_that_isnt_a_whole_number_is_refused(self):
         for bad in ("1", 1.5, 0, True):

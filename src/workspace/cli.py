@@ -177,8 +177,7 @@ def check_schema_version(data, path, known, old_keys=()):
         refuse(
             f"{path.name} was written by a newer workspace-manager",
             [f"{path} has schema_version {version}; this version knows up to {known}"],
-            "Upgrade with",
-            "uv tool upgrade workspace-manager",
+            "Upgrade it with uv tool upgrade workspace-manager, then try again.",
             code=EXIT_CANNOT_RUN,
         )
     if version < known:
