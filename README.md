@@ -108,7 +108,7 @@ Then ask Claude to move a repo, or run `/workspace:workspace-move`.
 | `workspace validate` | Validate config and check directory tree is in sync |
 | `--json` on `status`, `validate`, `scan`, `move` | Machine-readable output; from 1.0.0, fields are only ever added ([ADR-0010](docs/decisions/ADR-0010-json-output.md)) |
 
-Before 1.0.0, commands, flags, exit codes and `--json` output may change between minor versions. The release notes say what changed.
+Before 1.0.0, commands, flags, exit codes and `--json` output may change between minor versions. [CHANGELOG.md](CHANGELOG.md) says what changed, and how to move over.
 
 Existing directories are skipped. Existing repos are not re-cloned. Studio projects are excluded from init and pull — they typically use Git LFS or cloud storage.
 

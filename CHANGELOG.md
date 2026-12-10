@@ -1,0 +1,109 @@
+# Changelog
+
+Before 1.0.0, commands, flags, exit codes, config and `--json` output may change
+between minor versions. Each change that breaks something is listed here, with
+how to move over.
+
+## 0.3.0
+
+The first release installed as a command, with config kept outside the repo,
+and with a Claude Code plugin. Everything since 0.2.0, which ran from a clone
+as `./bin/workspace`.
+
+### Breaking changes
+
+- **Installed with uv,** not run from a clone:
+  `uv tool install git+https://github.com/LumaWorkshop/workspace-manager.git`.
+  The command is `workspace`.
+- **Config lives in `~/.config/workspace-manager/`** (or under
+  `$XDG_CONFIG_HOME`), not in the clone's `config/` folder. It may be a cloned
+  config repo, or link to one.
+- **The machine name lives in `config.local.json`** in that folder, as
+  `{"machine": "<name>"}`, or in `$WORKSPACE_MACHINE`. `.env` files and a
+  `machine` field in `config.json` are no longer read, because `config.json` is
+  shared by every machine. Keep `config.local.json` out of a config repo
+  ([ADR-0016](docs/decisions/ADR-0016-config-local.md)).
+- **One `repos` list** replaces `code.repos`, `notebooks.repos`,
+  `knowledge.repos` and the rest. A repo's section is the first part of its
+  path ([ADR-0015](docs/decisions/ADR-0015-one-repos-list.md)).
+- **`code.orgs` is gone.** Orgs come from the repos' paths.
+- **`machines.<name>.code_orgs` is replaced** by `skip_orgs` (leave these orgs
+  out) and `only_orgs` (only these orgs). With both, `skip_orgs` wins
+  ([ADR-0013](docs/decisions/ADR-0013-machine-orgs.md)).
+- **`studio.categories` is replaced by `layout`:** folders for `init` to
+  create, as paths anywhere in the workspace, such as `studio/productions`
+  ([ADR-0017](docs/decisions/ADR-0017-layout.md)).
+- **`toolkits/` is retired.** A config with `toolkits` repos is refused. Install
+  tools with their installer; clone other people's code into `external-code/`
+  ([ADR-0006](docs/decisions/ADR-0006-retire-toolkits.md)).
+- **Other people's code goes in `external-code/`,** not `code/third-party/`
+  ([ADR-0005](docs/decisions/ADR-0005-external-code.md)).
+- **`dotfiles` has no default.** The `~/Workspace/dotfiles` link is created and
+  checked only when `dotfiles` is set.
+- **Exit codes are 0 (fine), 1 (failed), 2 (couldn't run)**
+  ([ADR-0001](docs/decisions/ADR-0001-exit-codes.md)), and **messages go to
+  stderr,** with only data on stdout
+  ([ADR-0002](docs/decisions/ADR-0002-messages-on-stderr.md)). Scripts that
+  read the old output may need updating.
+
+### Moving from 0.2.0
+
+1. Install: `uv tool install git+https://github.com/LumaWorkshop/workspace-manager.git`.
+2. Move your config to `~/.config/workspace-manager/config.json`, or clone your
+   config repo there with `workspace config clone <url>`.
+3. Set this machine's name:
+   `echo '{"machine": "<name>"}' > "$(workspace config path)/config.local.json"`.
+   In a config repo, add `config.local.json` to its `.gitignore`.
+4. Rewrite `config.json` in the new shape:
+
+   ```json
+   {
+     "workspace_root": "~/Workspace",
+     "repos": [
+       { "url": "git@github.com:you/app.git", "path": "code/personal/app" },
+       { "url": "https://github.com/someone/lib.git", "path": "external-code/lib", "mode": "read" }
+     ],
+     "layout": ["studio/productions"],
+     "machines": {
+       "macbook-work": { "skip": ["studio"], "only_orgs": ["org-1"] }
+     }
+   }
+   ```
+
+   Merge every `<section>.repos` list into `repos`, drop `code.orgs` and
+   `toolkits`, turn `studio.categories` into `layout` entries under `studio/`,
+   and turn `code_orgs` into `only_orgs`. Add `dotfiles` if you use the link.
+5. Run `workspace validate`. Then move anything under `code/third-party/` with
+   `workspace move code/third-party/<repo> external-code/<repo>`.
+
+### New
+
+- **`workspace move`** moves folders safely: it never overwrites, deletes or
+  copies between disks, and keeps config in step. It refuses until `--force`
+  when it finds something that remembers the old path: virtual environments,
+  `.envrc`, worktrees, symlinks, files containing the path, Compose projects,
+  Go paths leading out, mise config, and git identity rules. Every move is
+  logged and can be undone
+  ([ADR-0012](docs/decisions/ADR-0012-workspace-move.md),
+  [ADR-0018](docs/decisions/ADR-0018-move-checks.md)).
+- **`workspace scan`** lists repos in the workspace that config doesn't, and
+  points out repos with no remote.
+- **`workspace config add` and `config remove`** edit the repo list.
+- **`external-code/`** with `read`, `contrib` and `use` modes, which set up
+  remotes (push disabled where it should be) and a guard `CLAUDE.md` for AI
+  agents.
+- **Drift checks:** `validate` and `scan` spot repos moved by hand, and clones
+  whose remote changed, and print the fix
+  ([ADR-0014](docs/decisions/ADR-0014-drift-checks.md)).
+- **`--json`** on `status`, `validate`, `scan` and `move`
+  ([ADR-0010](docs/decisions/ADR-0010-json-output.md)).
+- **`scratch/`,** a default folder for throwaway work
+  ([ADR-0011](docs/decisions/ADR-0011-scratch.md)).
+- **A Claude Code plugin** with a `workspace-move` skill. It moves repos, checks
+  and offers to repair what each move breaks, searches for the old path where
+  other tools keep state, and asks before every repair and every change on a
+  git host:
+  `/plugin marketplace add LumaWorkshop/workspace-manager`, then
+  `/plugin install workspace@workspace-manager`.
+- **Hand-written help pages** for every command, following the
+  command-line-interface bundle and clig.dev.
