@@ -1903,14 +1903,14 @@ def repo_sync(path):
 
     try:
         uncommitted = len(lines("status", "--porcelain"))
-        unpushed = no_upstream = 0
-        for line in lines("for-each-ref", "--format=%(upstream)\t%(upstream:track)", "refs/heads"):
-            upstream, _, track = line.partition("\t")
-            if not upstream or "gone" in track:
+        # Commits on local branches that no remote has, wherever they'd be pushed
+        unpushed = int(lines("rev-list", "--count", "--branches", "--not", "--remotes")[0])
+        # Branches with no upstream (or a deleted one) that hold commits no remote has
+        no_upstream = 0
+        for line in lines("for-each-ref", "--format=%(refname)\t%(upstream)\t%(upstream:track)", "refs/heads"):
+            ref, upstream, track = line.split("\t")
+            if (not upstream or "gone" in track) and int(lines("rev-list", "--count", ref, "--not", "--remotes")[0]):
                 no_upstream += 1
-            else:
-                match = re.search(r"ahead (\d+)", track)
-                unpushed += int(match.group(1)) if match else 0
         stashes = len(lines("stash", "list"))
         remote = bool(lines("remote"))
     except OSError:
