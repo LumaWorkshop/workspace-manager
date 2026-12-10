@@ -43,7 +43,8 @@ These come first, and no step below overrides them.
     CI, and what breaks for them
   - tags, releases or pull requests that point at them
 
-  Then wait for a second, explicit yes to that specific push.
+  Then ask again, and force-push only if the person confirms after seeing all
+  of that.
 - **Never run `claude purge`.**
 
 ## 1. Plan the moves
