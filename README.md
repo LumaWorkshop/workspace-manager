@@ -27,6 +27,10 @@ workspace init --dry-run
 
 # Create directories and clone repos
 workspace init
+
+# Check this machine's setup, and see what needs attention
+workspace doctor
+workspace status
 ```
 
 Update later with `uv tool upgrade workspace-manager`.
