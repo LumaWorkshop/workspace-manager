@@ -1717,7 +1717,8 @@ class TestJsonOutput(ConfigFileTestCase):
         code, out, err = self.run_cli(["status", "--json"])
         self.assertEqual((code, err), (0, ""))
         data = json.loads(out)
-        self.assertEqual(set(data), {"machine", "workspace_root", "config_dir", "config_repo", "directories", "repos"})
+        self.assertEqual(set(data), {"machine", "workspace_root", "config_dir", "config_repo", "directories", "repos",
+                                     "unsynced"})
         self.assertEqual(data["machine"], "m")
         self.assertIsNone(data["config_repo"])
         self.assertEqual(data["repos"], [
@@ -2628,4 +2629,117 @@ class TestSetUrl(MigrationsTestCase):
         code, _, err = self.run_git(["migrate"])
         self.assertEqual(code, ws.EXIT_CANNOT_RUN)
         self.assertIn("url_from", err)
+
+
+class SyncGit:
+    """A subprocess.run stand-in answering the git commands status uses, per repo path."""
+
+    def __init__(self, repos):
+        # {path: {"uncommitted": n, "unpushed": n, "branches": [(ref, upstream, track, unique)], "stashes": n, "remotes": [...]}}
+        self.repos = repos
+
+    def __call__(self, cmd, **kwargs):
+        repo = self.repos.get(cmd[2])
+        if repo is None:
+            return MagicMock(returncode=128, stdout="", stderr="not a git repository")
+        args = cmd[3:]
+        def out(text):
+            return MagicMock(returncode=0, stdout=text, stderr="")
+        if args[:2] == ["status", "--porcelain"]:
+            return out("".join(f" M f{i}\n" for i in range(repo.get("uncommitted", 0))))
+        if args == ["rev-list", "--count", "--branches", "--not", "--remotes"]:
+            return out(f"{repo.get('unpushed', 0)}\n")
+        if args[0] == "for-each-ref":
+            return out("".join(f"{ref}\t{up}\t{track}\n" for ref, up, track, _ in repo.get("branches", [])))
+        if args[:2] == ["rev-list", "--count"]:
+            unique = next(u for ref, _, _, u in repo.get("branches", []) if ref == args[2])
+            return out(f"{unique}\n")
+        if args[:2] == ["stash", "list"]:
+            return out("".join(f"stash@{{{i}}}: wip\n" for i in range(repo.get("stashes", 0))))
+        if args == ["remote"]:
+            return out("".join(f"{r}\n" for r in repo.get("remotes", ["origin"])))
+        raise AssertionError(f"unexpected git command: {args}")
+
+
+class TestStatusSync(ConfigFileTestCase):
+    """status shows work that exists only on this machine (ADR-0021)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write({"workspace_root": str(self.root), "repos": [
+            {"url": "u1", "path": "code/personal/busy"}, {"url": "u2", "path": "code/personal/clean"},
+            {"url": "u3", "path": "code/personal/lonely"}, {"url": "u4", "path": "code/personal/gone"}]})
+        for name in ("busy", "clean", "lonely"):
+            self.clone_on_disk(f"code/personal/{name}")
+        self.git = SyncGit({
+            str(self.root / "code/personal/busy"): {
+                "uncommitted": 11, "unpushed": 2, "stashes": 1,
+                "branches": [("refs/heads/main", "refs/remotes/origin/main", "[ahead 2]", 2),
+                             ("refs/heads/merged", "", "", 0),
+                             ("refs/heads/idea", "refs/remotes/origin/idea", "[gone]", 3)]},
+            str(self.root / "code/personal/clean"): {"branches": [("refs/heads/main", "refs/remotes/origin/main", "", 0)]},
+            str(self.root / "code/personal/lonely"): {"remotes": []},
+        })
+
+    def status(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with patch("subprocess.run", side_effect=self.git), redirect_stdout(out), redirect_stderr(err):
+            ws.main(["status", *args])
+        return out.getvalue(), err.getvalue()
+
+    def test_json_fields(self):
+        out, _ = self.status("--json")
+        data = json.loads(out)
+        repos = {r["path"]: r for r in data["repos"]}
+        self.assertEqual({k: repos["code/personal/busy"][k] for k in ("uncommitted", "unpushed", "no_upstream", "stashes", "remote")},
+                         {"uncommitted": 11, "unpushed": 2, "no_upstream": 1, "stashes": 1, "remote": True})
+        self.assertFalse(repos["code/personal/lonely"]["remote"])
+        self.assertNotIn("uncommitted", repos["code/personal/gone"])
+        self.assertEqual(data["unsynced"], 2)
+
+    def test_a_merged_branch_with_no_upstream_isnt_at_risk(self):
+        out, _ = self.status("--json")
+        busy = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/busy")
+        self.assertEqual(busy["no_upstream"], 1)  # "idea" has 3 commits no remote has; "merged" has none
+
+    def test_listing_and_summary(self):
+        out, err = self.status()
+        self.assertIn("code/personal/busy", out)
+        self.assertIn("11 uncommitted, 2 unpushed, 1 branch with no upstream, 1 stash", out)
+        self.assertIn("no remote", out)
+        clean_line = next(l for l in out.splitlines() if "code/personal/clean" in l)
+        self.assertTrue(clean_line.rstrip().endswith("ok"), clean_line)
+        self.assertIn("Only on this machine:\n", err)
+        summary = err.split("Only on this machine:\n")[1]
+        self.assertIn("code/personal/busy", summary)
+        self.assertIn("code/personal/lonely", summary)
+        self.assertNotIn("code/personal/clean", summary)
+
+    def test_long_paths_keep_the_columns_aligned(self):
+        long = "code/personal/" + "x" * 60
+        self.write({"workspace_root": str(self.root), "repos": [{"url": "u", "path": long},
+                                                                {"url": "v", "path": "code/personal/busy"}]})
+        out, _ = self.status()
+        lines = [l for l in out.splitlines() if "code/personal/" in l]
+        self.assertEqual(len({l.index(" ok") if " ok" in l else l.index(" MISSING") for l in lines}), 1, lines)
+
+    def test_no_summary_when_everything_is_pushed(self):
+        self.git.repos = {str(self.root / f"code/personal/{n}"): {} for n in ("busy", "clean", "lonely")}
+        _, err = self.status()
+        self.assertNotIn("Only on this machine", err)
+
+    def test_a_clone_git_cant_read_gets_no_fields(self):
+        del self.git.repos[str(self.root / "code/personal/clean")]
+        out, _ = self.status("--json")
+        clean = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/clean")
+        self.assertEqual(set(clean), {"section", "path", "url", "status"})
+
+    def test_status_never_fetches(self):
+        calls = []
+        def record(cmd, **kwargs):
+            calls.append(cmd)
+            return self.git(cmd, **kwargs)
+        with patch("subprocess.run", side_effect=record), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            ws.main(["status"])
+        self.assertFalse([c for c in calls if any(w in c for w in ("fetch", "pull", "push"))])
 

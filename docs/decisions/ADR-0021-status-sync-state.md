@@ -32,8 +32,11 @@ them.
 | Field | Means |
 | --- | --- |
 | `uncommitted` | changed, staged or new files, as `git status --porcelain` counts them |
-| `unpushed` | commits on local branches that their upstream doesn't have |
-| `no_upstream` | local branches with no upstream to push to |
+| `unpushed` | commits on local branches that no remote has |
+| `no_upstream` | local branches with no upstream, or a deleted one, that hold commits no remote has |
+
+A branch whose work is already on a remote, such as one merged and pushed under
+another name, counts for neither: nothing would be lost with this machine.
 | `stashes` | entries in `git stash list` |
 | `remote` | `false` when the repo has no remote at all |
 

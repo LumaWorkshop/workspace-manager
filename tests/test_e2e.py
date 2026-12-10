@@ -143,6 +143,29 @@ class TestEndToEnd(unittest.TestCase):
         with self.subTest("validate passes"):
             self.ok("validate")
 
+        (w / "code/personal/app/notes.md").write_text("draft\n")
+        with self.subTest("status shows work that's only on this machine, from real git"):
+            code, out, err = self.ws("status", "--json")
+            app = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/app")
+            self.assertEqual((app["uncommitted"], app["unpushed"], app["no_upstream"], app["stashes"], app["remote"]),
+                             (1, 0, 0, 0, True))
+            self.git("add", ".", cwd=w / "code/personal/app")
+            self.git("commit", "-qm", "notes", cwd=w / "code/personal/app")
+            self.git("switch", "-qc", "idea", cwd=w / "code/personal/app")
+            self.git("commit", "-q", "--allow-empty", "-m", "idea", cwd=w / "code/personal/app")
+            self.git("switch", "-q", "main", cwd=w / "code/personal/app")
+            code, out, err = self.ws("status", "--json")
+            app = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/app")
+            self.assertEqual((app["uncommitted"], app["unpushed"], app["no_upstream"]), (0, 2, 1))
+            code, out, err = self.ws("status")
+            self.assertIn("Only on this machine:", err)
+            self.git("push", "-q", "origin", "main", "idea", cwd=w / "code/personal/app")
+            self.git("branch", "-q", "-u", "origin/idea", "idea", cwd=w / "code/personal/app")
+            code, out, err = self.ws("status", "--json")
+            app = next(r for r in json.loads(out)["repos"] if r["path"] == "code/personal/app")
+            self.assertEqual((app["unpushed"], app["no_upstream"]), (0, 0))
+            self.assertNotIn("Only on this machine", self.ws("status")[2])
+
         self.git("clone", "-q", self.url("tool"), str(w / "code/personal/tool"))
         with self.subTest("scan finds a repo config doesn't list, and config add records it"):
             found = [r["path"] for r in json.loads(self.ok("scan", "--json"))["repos"]]

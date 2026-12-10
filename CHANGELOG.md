@@ -4,6 +4,18 @@ Before 1.0.0, commands, flags, exit codes, config and `--json` output may change
 between minor versions. Each change that breaks something is listed here, with
 how to move over.
 
+## Unreleased
+
+### New
+
+- **`workspace status` shows work that exists only on this machine,** for every
+  cloned repo: uncommitted changes, commits no remote has, branches holding
+  such commits with no upstream, stashes, and no remote at all. It ends by
+  listing those repos. It reads only local git state, in parallel, and never
+  fetches. `status --json` gains `uncommitted`, `unpushed`, `no_upstream`,
+  `stashes` and `remote` on each cloned repo, and an `unsynced` count
+  ([ADR-0021](docs/decisions/ADR-0021-status-sync-state.md)).
+
 ## 0.4.0
 
 Moves and URL changes now reach your other machines through the config repo.
