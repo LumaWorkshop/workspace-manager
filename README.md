@@ -310,6 +310,7 @@ The tool uses only the Python standard library at runtime.
 - [ai-tooling](docs/ai-tooling.md) — AI tool integration, external code, and getting tools
 - [decisions](docs/decisions/) — Recorded decisions and their reasoning
 - [sync-workflow](docs/sync-workflow.md) — Multi-machine sync strategy
+- [releasing](docs/releasing.md) — How to cut a release
 
 ## License
 
