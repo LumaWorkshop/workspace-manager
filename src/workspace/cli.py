@@ -1894,16 +1894,24 @@ def cmd_validate(args):
 
 
 SYNC_WORKERS = 8
+SYNC_COLUMNS = [("uncommitted", "changed"), ("unpushed", "unpushed"), ("behind", "behind"),
+                ("stashes", "stash"), ("no_upstream", "branches")]
+
+
+def tilde(path):
+    """A path with the home folder shown as ~."""
+    path, home = str(path), str(Path.home())
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
 def repo_sync(path):
     """Work in a clone that exists only on this machine, from local git state (ADR-0021).
 
-    Returns uncommitted, unpushed, no_upstream, stashes and remote, or None when
-    git can't read the clone. Never fetches.
+    Returns uncommitted, unpushed, behind, no_upstream, stashes, remote and
+    worktrees, or None when git can't read the clone. Never fetches.
     """
-    def lines(*args):
-        result = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    def lines(*args, where=path):
+        result = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True)
         if result.returncode != 0:
             raise OSError(result.stderr.strip())
         return [line for line in result.stdout.splitlines() if line.strip()]
@@ -1912,38 +1920,46 @@ def repo_sync(path):
         uncommitted = len(lines("status", "--porcelain"))
         # Commits on local branches that no remote has, wherever they'd be pushed
         unpushed = int(lines("rev-list", "--count", "--branches", "--not", "--remotes")[0])
-        # Branches with no upstream (or a deleted one) that hold commits no remote has
-        no_upstream = 0
+        behind = no_upstream = 0
         for line in lines("for-each-ref", "--format=%(refname)\t%(upstream)\t%(upstream:track)", "refs/heads"):
             ref, upstream, track = line.split("\t")
+            match = re.search(r"behind (\d+)", track)
+            behind += int(match.group(1)) if match else 0
+            # A branch with no upstream (or a deleted one) holding commits no remote has
             if (not upstream or "gone" in track) and int(lines("rev-list", "--count", ref, "--not", "--remotes")[0]):
                 no_upstream += 1
         stashes = len(lines("stash", "list"))
         remote = bool(lines("remote"))
-    except OSError:
+        worktrees, entry = [], None
+        for line in lines("worktree", "list", "--porcelain"):
+            if line.startswith("worktree "):
+                entry = {"path": line[len("worktree "):], "branch": None, "stale": False}
+                worktrees.append(entry)
+            elif entry is not None and line.startswith("branch refs/heads/"):
+                entry["branch"] = line[len("branch refs/heads/"):]
+            elif entry is not None and line.startswith("prunable"):
+                entry["stale"] = True
+        linked = worktrees[1:]  # the first entry is the main checkout
+        for wt in linked:
+            wt["stale"] = wt["stale"] or not Path(wt["path"]).is_dir()
+            wt["uncommitted"] = 0 if wt["stale"] else len(lines("status", "--porcelain", where=wt["path"]))
+    except (OSError, IndexError, ValueError):
         return None
-    return {"uncommitted": uncommitted, "unpushed": unpushed, "no_upstream": no_upstream,
-            "stashes": stashes, "remote": remote}
+    return {"uncommitted": uncommitted, "unpushed": unpushed, "behind": behind, "no_upstream": no_upstream,
+            "stashes": stashes, "remote": remote, "worktrees": linked}
 
 
-def describe_sync(sync):
-    """'11 uncommitted, 1 stash', or '' when nothing is only on this machine."""
-    parts = []
-    if sync["uncommitted"]:
-        parts.append(f"{sync['uncommitted']} uncommitted")
-    if sync["unpushed"]:
-        parts.append(f"{sync['unpushed']} unpushed")
-    if sync["no_upstream"]:
-        parts.append(f"{sync['no_upstream']} {'branch' if sync['no_upstream'] == 1 else 'branches'} with no upstream")
-    if sync["stashes"]:
-        parts.append(f"{sync['stashes']} {'stash' if sync['stashes'] == 1 else 'stashes'}")
-    if not sync["remote"]:
-        parts.append("no remote")
-    return ", ".join(parts)
+def has_local_work(repo):
+    """Whether a clone has work only on this machine: anything in its sync fields or worktrees."""
+    if "remote" not in repo:
+        return False
+    return bool(repo["uncommitted"] or repo["unpushed"] or repo["no_upstream"] or repo["stashes"]
+                or not repo["remote"]
+                or any(wt["stale"] or wt["uncommitted"] for wt in repo["worktrees"]))
 
 
 def cmd_status(args):
-    """Show workspace status: what exists, what's missing, and what isn't pushed."""
+    """Show what needs attention in the workspace: missing repos and work only on this machine (ADR-0021)."""
     config = load_config()
     workspace_root = get_workspace_root(config)
     machine_config = get_machine_config(config)
@@ -1973,13 +1989,15 @@ def cmd_status(args):
             entry["mode"] = external_mode(repo)
         repos.append(entry)
 
-    # Work only on this machine, read in parallel from local git state (ADR-0021)
+    # Work only on this machine, read in parallel from local git state
     clones = [r for r in repos if (workspace_root / r["path"] / ".git").exists()]
     with ThreadPoolExecutor(max_workers=SYNC_WORKERS) as pool:
         for entry, sync in zip(clones, pool.map(lambda r: repo_sync(workspace_root / r["path"]), clones)):
             if sync is not None:
                 entry.update(sync)
-    unsynced = [r for r in repos if "remote" in r and describe_sync(r)]
+    unsynced = sorted((r for r in repos if has_local_work(r)), key=lambda r: r["path"])
+    missing = sorted((r for r in repos if r["status"] == "missing"), key=lambda r: r["path"])
+    waiting = pending_migrations()
 
     machine = get_machine_name(config)
     config_repo = str(CONFIG_DIR.resolve()) if (CONFIG_DIR / ".git").exists() else None
@@ -1995,25 +2013,62 @@ def cmd_status(args):
         }, indent=2))
         return
 
-    print(f"Machine: {machine or 'not set'}")
-    print(f"Workspace: {workspace_root}")
-    print(f"Config: {CONFIG_DIR}")
-    print(f"Config repo: {config_repo or 'no (local only)'}")
-    print()
-    for d in directories:
-        print(f"  {d['name']:20s} {d['status'].replace('missing', 'MISSING')}")
-    print()
-    width = max([50] + [len(r["path"]) for r in repos])
-    for r in repos:
-        mode = f"  {r['mode']}" if "mode" in r else ""
-        sync = f"  {describe_sync(r)}" if "remote" in r and describe_sync(r) else ""
-        print(f"  {r['path']:{width}}  {r['status'].replace('missing', 'MISSING')}{mode}{sync}")
+    # Header: where this is, then the counts
+    if config_repo and inside(Path(config_repo), workspace_root):
+        config_where = f"config repo: {Path(config_repo).relative_to(workspace_root).as_posix()}"
+    else:
+        config_where = f"config {'repo' if config_repo else 'folder'}: {tilde(config_repo or CONFIG_DIR)}"
+    print(f"{machine or 'no machine name'} · {tilde(workspace_root)} · {config_where}")
+    off = [f"{d['name']} {d['status']}" for d in directories if d["status"] != "ok"]
+    folders = f"folders: {', '.join(off)}" if off else f"all {len(directories)} folders present"
+    fine = len(repos) - len(unsynced) - len(missing)
+
+    if not unsynced and not missing:
+        print(f"All {count(len(repos), 'repo')} {'is' if len(repos) == 1 else 'are'} cloned, committed and pushed."
+              + ("" if not off else f" {folders[0].upper()}{folders[1:]}."))
+    else:
+        print(f"{count(len(repos), 'repo')}: {fine} fine · {len(unsynced)} with local work · "
+              f"{len(missing)} missing · {folders}")
+
+    if missing:
+        print()
+        print("Missing, clone with workspace init")
+        for r in missing:
+            print(f"  {r['path']}")
+
     if unsynced:
-        width = max(len(r["path"]) for r in unsynced)
-        say()
-        say("Only on this machine:")
+        width = max(len("Local work") - 2, *(len(r["path"]) for r in unsynced))
+        print()
+        print(f"{'Local work':{width + 2}}" + "".join(f"  {label:>8}" for _, label in SYNC_COLUMNS))
         for r in unsynced:
-            say(f"  {r['path']:{width}}  {describe_sync(r)}")
+            cells = "".join(f"  {(str(r[key]) if r[key] else ''):>8}" for key, _ in SYNC_COLUMNS)
+            note = "" if r["remote"] else "  no remote"
+            print(f"  {r['path']:{width}}{cells}{note}".rstrip())
+            worktrees = r["worktrees"]
+            if worktrees and not any(wt["stale"] or wt["uncommitted"] for wt in worktrees):
+                parents = {str(Path(wt["path"]).parent) for wt in worktrees}
+                where = f" in {tilde_or_relative(parents.pop(), workspace_root / r['path'])}/" if len(parents) == 1 else ""
+                print(f"    {count(len(worktrees), 'worktree')}{where}, all clean")
+            else:
+                for wt in worktrees:
+                    where = tilde_or_relative(wt["path"], workspace_root / r["path"])
+                    branch = f"  ({wt['branch']})" if wt["branch"] else ""
+                    if wt["stale"]:
+                        print(f"    worktree  {where}{branch}  stale: its folder is gone. Clean up with: "
+                              f"git -C {r['path']} worktree prune")
+                    elif wt["uncommitted"]:
+                        print(f"    worktree  {where}{branch}  {wt['uncommitted']} changed")
+
+    if waiting:
+        print()
+        print(f"{count(len(waiting), 'change')} from other machines {'is' if len(waiting) == 1 else 'are'} waiting. "
+              "See them with: workspace migrate --dry-run")
+
+
+def tilde_or_relative(path, base):
+    """A path shown relative to base when inside it, otherwise with ~ for home."""
+    path = Path(path)
+    return path.relative_to(base).as_posix() if inside(path, base) else tilde(path)
 
 
 def cmd_doctor(args):
@@ -2310,12 +2365,14 @@ EXAMPLES
   $ workspace status --json
 
 NOTES
-  For each cloned repo, shows work that exists only on this machine:
-  uncommitted changes, commits not pushed, branches with no upstream, stashes,
-  or no remote at all. Ends by listing those repos. Reads only local git
-  state and never fetches, so "not pushed" is as of the last fetch or pull.
-  Reports missing items and unpushed work but still exits 0. To fail on
-  missing items:
+  Shows only what needs attention, like git status. A header and the counts,
+  then repos that config lists but aren't cloned, then repos with work that
+  exists only on this machine: changed files, commits no remote has, commits
+  the remote has that this clone doesn't (behind), stashes, branches holding
+  unpushed commits with no upstream, no remote at all, and worktrees with
+  changes or whose folder is gone. With nothing to show, it says so in one line.
+  Reads only local git state and never fetches, so unpushed and behind are as
+  of the last fetch or pull. Always exits 0. To fail on missing items:
     workspace validate
   From 1.0.0, the --json output only ever gains fields.
 
