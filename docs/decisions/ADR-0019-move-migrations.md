@@ -77,6 +77,19 @@ order, and checks the disk:
 - **`init` and `pull` say when migrations are pending,** with the command to see
   them. They never apply them.
 
+### Getting migrations to the other machines
+
+Migrations only reach other machines once the config repo is pushed. So after
+every move, the `workspace-move` skill shows the config repo's changes,
+including the new lines in `migrations.jsonl`, explains that other machines
+need them to catch up, and offers to commit and push. Pushing is a change on a
+git host, so it waits for the person's yes ([ADR-0009](ADR-0009-workspace-config-skill.md)).
+`workspace move` itself never commits or pushes. It ends by saying the config
+repo has unpushed changes.
+
+On the other machines, the skill does the reverse: before moving anything, it
+offers to pull the config repo, then runs `workspace migrate --dry-run`.
+
 ### What this machine has handled, in `config.local.json`
 
 ```json
@@ -150,6 +163,8 @@ more, and the list is small.
 
 ## Follow-up
 
+- Update the `workspace-move` skill: push the config repo after moves, pull and
+  run `workspace migrate --dry-run` before them, and bump the plugin's version.
 - Rename the move record's `time` to `created_at`, in the local log and
   `move --json`, to match ([ADR-0012](ADR-0012-workspace-move.md) is a draft).
 
