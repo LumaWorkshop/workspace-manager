@@ -45,8 +45,9 @@ matches its URL is somewhere else in the workspace:
 
 **Remote changed.** When a configured clone's `origin` doesn't match the config's
 `url`, `validate` reports `Remote changed: <path> has origin <url>, config has
-<url>` as an error, and prints both fixes: record the new URL in config, or
-reset `origin` to the one in config.
+<url>` as an error, and prints both fixes: record the new URL in config with
+`workspace config set-url` ([ADR-0020](ADR-0020-set-url.md)), or reset `origin`
+to the one in config.
 
 URLs match when they're equal apart from a trailing `/` or `.git`. An SSH URL
 and an HTTPS URL for the same repo count as different, because config and the
@@ -106,15 +107,16 @@ fields that most people never need.
   workspaces.
 - A transfer whose old URL still works looks fine until someone updates one
   side.
-- The fix for a changed URL is two commands, `config remove` and `config add`,
-  because there's no command that edits a repo's entry in place.
+- Recording a moved repo's new path is two commands, `config remove` and
+  `config add`. A changed URL has one, `config set-url`
+  ([ADR-0020](ADR-0020-set-url.md)).
 
 ## Revisit When
 
 - Transfers that nobody followed up on keep going unnoticed. Then consider
   asking the hosts.
-- Recording a moved repo's new path or URL is common enough to want one
-  command, such as `config update`.
+- Recording a moved repo's new path is common enough to want one command, as a
+  URL now has `config set-url`.
 - People ask this tool to manage mirrors.
 
 ## References

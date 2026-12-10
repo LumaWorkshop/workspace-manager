@@ -117,9 +117,10 @@ def tearDownModule():
     _guard_config_dir.cleanup()
 
 
-def config_args(action, target=None, path=None, mode=None, upstream=None):
+def config_args(action, target=None, path=None, mode=None, upstream=None, value=None):
     """Arguments for cmd_config, as argparse would build them."""
-    return argparse.Namespace(config_action=action, target=target, path=path, mode=mode, upstream=upstream)
+    return argparse.Namespace(config_action=action, target=target, value=value, path=path, mode=mode,
+                              upstream=upstream)
 
 
 def make_config(tmpdir, **overrides):
@@ -1874,7 +1875,7 @@ class TestDrift(ConfigFileTestCase):
         self.assertIn("Remote changed: code/org-1/app has origin git@x:org-2/app.git, config has git@x:org-1/app.git",
                       json.loads(out)["errors"])
         _, _, err = self.run_cli(["validate"], remotes)
-        self.assertIn("  workspace config add git@x:org-2/app.git --path code/org-1/app\n", err)
+        self.assertIn("  workspace config set-url code/org-1/app git@x:org-2/app.git\n", err)
         self.assertIn(f"remote set-url origin git@x:org-1/app.git", err)
         self.assert_commands_parse(err)
 
@@ -1924,7 +1925,10 @@ class FakeGit:
                 return fail
             repo[args[3]]["push"] = args[4]
         elif args[:2] == ["remote", "set-url"]:
-            repo[args[2]] = {"fetch": args[3], "push": None}
+            # Like git: changes the URL, and leaves a separate push URL alone
+            if args[2] not in repo:
+                return fail
+            repo[args[2]]["fetch"] = args[3]
         elif args[:2] == ["config", "--unset-all"]:
             repo["origin"]["push"] = None
         return ok
@@ -1999,8 +2003,8 @@ class TestEnsureExternal(SafeTestCase):
             self.assertIn("push to origin disabled", err.getvalue())
 
 
-class TestMove(ConfigFileTestCase):
-    """workspace move: rename only, refuse on findings until --force, log every move (ADR-0012)."""
+class MoveTestCase(ConfigFileTestCase):
+    """Helpers for workspace move tests: folders to move, and the move log."""
 
     def make(self, path, files=()):
         folder = self.root / path
@@ -2020,6 +2024,10 @@ class TestMove(ConfigFileTestCase):
         log_patch = patch.object(ws, "MOVE_LOG", self.root / "state" / "moves.jsonl")
         log_patch.start()
         self.patches.append(log_patch)
+
+
+class TestMove(MoveTestCase):
+    """workspace move: rename only, refuse on findings until --force, log every move (ADR-0012)."""
 
     def test_moves_and_logs(self):
         self.make("notebooks/a", [("notes.md", "hi")])
@@ -2226,7 +2234,7 @@ class TestMove(ConfigFileTestCase):
                         self.assertTrue(lines[i + 1].startswith("  workspace "), err)
 
 
-class TestMoveMarkers(TestMove):
+class TestMoveMarkers(MoveTestCase):
     """Known ways a move breaks, found from marker files and git's config (ADR-0018)."""
 
     def kinds(self, src, dst, rules=()):
@@ -2293,8 +2301,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestMigrations(TestMove):
-    """Moves shared between machines through the config repo (ADR-0019)."""
+class MigrationsTestCase(MoveTestCase):
+    """Helpers for migration tests: a config repo, its migrations, and config.local.json."""
 
     def setUp(self):
         super().setUp()
@@ -2315,6 +2323,10 @@ class TestMigrations(TestMove):
             lines.append(json.dumps({"id": f"0190000{i}-0000-7000-8000-000000000000", "created_at": "2026-01-01T00:00:00Z",
                                      "machine": "elsewhere", "path_from": a, "path_to": b}))
         (self.config_dir / "migrations.jsonl").write_text("\n".join(lines) + "\n")
+
+
+class TestMigrations(MigrationsTestCase):
+    """Moves shared between machines through the config repo (ADR-0019)."""
 
     def test_a_move_is_recorded_for_the_other_machines(self):
         self.make("scratch/a")
@@ -2434,7 +2446,7 @@ class TestMigrations(TestMove):
         self.from_elsewhere(("scratch/a", "scratch/b"))
         self.make("scratch/a")
         _, _, err = self.run_cli(["pull"])
-        self.assertIn("1 move from other machines is waiting. See them with:\n  workspace migrate --dry-run", err)
+        self.assertIn("1 change from other machines is waiting. See them with:\n  workspace migrate --dry-run", err)
 
     def test_mark_handled_keeps_other_settings(self):
         (self.config_dir / "config.local.json").write_text('{"machine": "here", "other": 1}')
@@ -2456,3 +2468,164 @@ class TestMigrations(TestMove):
             second = ws.new_migration_id()
         self.assertEqual((uuid.UUID(first).version, uuid.UUID(first).variant), (7, uuid.RFC_4122))
         self.assertLess(first, second)
+
+
+class TestSetUrl(MigrationsTestCase):
+    """workspace config set-url, and replaying URL changes on other machines (ADR-0020)."""
+
+    OLD, NEW = "git@x:org-1/app.git", "git@x:org-1/better-app.git"
+
+    def setUp(self):
+        super().setUp()
+        self.write({"workspace_root": str(self.root), "repos": [
+            {"url": self.OLD, "path": "code/org-1/app"},
+            {"url": "https://x/them/lib.git", "upstream": "https://x/up/lib.git",
+             "path": "external-code/lib", "mode": "contrib"}]})
+
+    def clone(self, path, origin, push=None):
+        (self.make(path) / ".git").mkdir(exist_ok=True)
+        self.git.remotes[str(self.root / path)] = {"origin": {"fetch": origin, "push": push}}
+
+    def run_git(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with patch("subprocess.run", side_effect=self.git), redirect_stdout(out), redirect_stderr(err):
+            try:
+                ws.main(argv)
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def origin(self, path):
+        return self.git.remotes[str(self.root / path)]["origin"]
+
+    def setUpGit(self):
+        self.git = FakeGit()
+
+    def test_changes_config_and_origin_and_records_it(self):
+        self.setUpGit()
+        self.clone("code/org-1/app", self.OLD)
+        code, out, err = self.run_git(["config", "set-url", "code/org-1/app", self.NEW])
+        self.assertEqual((code, out), (0, ""), err)
+        self.assertEqual(repos_in(self.read(), "code"), [{"url": self.NEW, "path": "code/org-1/app"}])
+        self.assertEqual(self.origin("code/org-1/app")["fetch"], self.NEW)
+        [m] = self.migrations()
+        self.assertEqual({k: m[k] for k in ("kind", "path", "url_from", "url_to")},
+                         {"kind": "url", "path": "code/org-1/app", "url_from": self.OLD, "url_to": self.NEW})
+        self.assertEqual(self.local()["applied_migrations"], [m["id"]])
+        self.assertIn("Your other machines replay it once the config repo is pushed:", err)
+
+    def test_keeps_mode_upstream_and_disabled_push(self):
+        self.setUpGit()
+        self.clone("external-code/lib", "https://x/them/lib.git", push=ws.PUSH_DISABLED)
+        self.run_git(["config", "set-url", "external-code/lib", "https://x/them/lib2.git"])
+        self.assertEqual(repos_in(self.read(), "external-code"), [
+            {"url": "https://x/them/lib2.git", "upstream": "https://x/up/lib.git",
+             "path": "external-code/lib", "mode": "contrib"}])
+        self.assertEqual(self.origin("external-code/lib"),
+                         {"fetch": "https://x/them/lib2.git", "push": ws.PUSH_DISABLED})
+
+    def test_without_a_clone_only_config_changes(self):
+        self.setUpGit()
+        code, _, err = self.run_git(["config", "set-url", "code/org-1/app", self.NEW])
+        self.assertEqual(code, 0)
+        self.assertIn("no clone at code/org-1/app", err)
+        self.assertEqual(len(self.migrations()), 1)
+
+    def test_refuses_an_origin_nobody_expected(self):
+        self.setUpGit()
+        self.clone("code/org-1/app", "git@x:someone/else.git")
+        code, out, err = self.run_git(["config", "set-url", "code/org-1/app", self.NEW])
+        self.assertEqual((code, out), (ws.EXIT_FAILED, ""))
+        self.assertEqual(repos_in(self.read(), "code")[0]["url"], self.OLD)
+        self.assertEqual(self.migrations(), [])
+
+    def test_bad_usage(self):
+        self.setUpGit()
+        for argv in (["config", "set-url", "code/nowhere/app", self.NEW], ["config", "set-url", "code/org-1/app"],
+                     ["config", "add", "u", "v"]):
+            with self.subTest(argv):
+                code, out, _ = self.run_git(argv)
+                self.assertEqual((code, out), (ws.EXIT_CANNOT_RUN, ""))
+
+    def test_the_same_url_changes_nothing(self):
+        self.setUpGit()
+        code, _, err = self.run_git(["config", "set-url", "code/org-1/app", self.OLD + "/"])
+        self.assertEqual(code, 0)
+        self.assertIn("unchanged", err)
+        self.assertEqual(self.migrations(), [])
+
+    def test_nothing_is_recorded_without_a_config_repo(self):
+        self.setUpGit()
+        (self.config_dir / ".git").rmdir()
+        self.run_git(["config", "set-url", "code/org-1/app", self.NEW])
+        self.assertEqual(self.migrations(), [])
+        self.assertEqual(repos_in(self.read(), "code")[0]["url"], self.NEW)
+
+    def url_from_elsewhere(self, *changes):
+        lines = []
+        for i, change in enumerate(changes):
+            lines.append(json.dumps({"id": f"0190000{i}-0000-7000-8000-000000000000", "created_at": "2026-01-01T00:00:00Z",
+                                     "machine": "elsewhere", **change}))
+        (self.config_dir / "migrations.jsonl").write_text("\n".join(lines) + "\n")
+
+    def url_change(self, path="code/org-1/app"):
+        return {"kind": "url", "path": path, "url_from": self.OLD, "url_to": self.NEW}
+
+    def test_replay_sets_the_origin(self):
+        self.setUpGit()
+        self.clone("code/org-1/app", self.OLD)
+        self.url_from_elsewhere(self.url_change())
+        code, _, err = self.run_git(["migrate"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.origin("code/org-1/app")["fetch"], self.NEW)
+        self.assertEqual(len(self.local()["applied_migrations"]), 1)
+        self.assertEqual(len(self.migrations()), 1)
+
+    def test_replay_done_and_not_here(self):
+        self.setUpGit()
+        self.clone("code/org-1/app", self.NEW)
+        self.url_from_elsewhere(self.url_change(), self.url_change("code/org-9/gone"))
+        self.assertEqual(self.run_git(["migrate"])[0], 0)
+        self.assertEqual(len(self.local()["applied_migrations"]), 2)
+        self.assertNotIn("set-url", [c[1] for c in self.git.changes() if len(c) > 1])
+
+    def test_replay_stops_on_an_unexpected_origin(self):
+        self.setUpGit()
+        self.clone("code/org-1/app", "git@x:someone/else.git")
+        self.url_from_elsewhere(self.url_change(), {"kind": "move", "path_from": "scratch/a", "path_to": "scratch/b"})
+        self.make("scratch/a")
+        code, out, err = self.run_git(["migrate"])
+        self.assertEqual((code, out), (ws.EXIT_FAILED, ""))
+        self.assertIn("neither", err)
+        self.assertTrue((self.root / "scratch/a").exists())
+
+    def test_a_move_then_a_url_change_replay_in_order(self):
+        self.setUpGit()
+        self.clone("code/org-1/app", self.OLD)
+        self.git.remotes[str(self.root / "code/org-2/app")] = {"origin": {"fetch": self.OLD, "push": None}}
+        self.url_from_elsewhere({"kind": "move", "path_from": "code/org-1/app", "path_to": "code/org-2/app"},
+                                self.url_change("code/org-2/app"))
+        _, out, _ = self.run_git(["migrate", "--dry-run", "--json"])
+        self.assertEqual([m["state"] for m in json.loads(out)["migrations"]], ["pending", "pending"])
+        code, _, err = self.run_git(["migrate"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.root / "code/org-2/app/.git").is_dir())
+        self.assertEqual(self.origin("code/org-2/app")["fetch"], self.NEW)
+
+    def test_an_unknown_kind_stops_the_replay(self):
+        self.setUpGit()
+        self.url_from_elsewhere({"kind": "teleport"}, {"kind": "move", "path_from": "scratch/a", "path_to": "scratch/b"})
+        self.make("scratch/a")
+        code, _, err = self.run_git(["migrate"])
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertIn("'teleport'", err)
+        self.assertTrue((self.root / "scratch/a").exists())
+
+    def test_an_incomplete_url_line_is_refused(self):
+        self.setUpGit()
+        self.url_from_elsewhere({"kind": "url", "path": "code/org-1/app"})
+        code, _, err = self.run_git(["migrate"])
+        self.assertEqual(code, ws.EXIT_CANNOT_RUN)
+        self.assertIn("url_from", err)
+

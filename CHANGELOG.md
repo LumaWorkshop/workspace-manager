@@ -22,9 +22,15 @@ how to move over.
   findings. Handled moves are listed in `config.local.json` as
   `applied_migrations`. `init` and `pull` say when moves are waiting
   ([ADR-0019](docs/decisions/ADR-0019-move-migrations.md)).
-- **The `workspace-move` skill** pulls the config repo and replays waiting moves
-  before new ones, and offers to push afterwards so the other machines get
-  them. Plugin version 0.3.0.
+- **`workspace config set-url <path> <url>`** changes a repo's URL in config and
+  in its clone, keeping its mode and upstream. With a config repo, it records
+  the change, and `workspace migrate` updates the other machines' clones.
+  `validate` now prints it as the fix for a changed remote
+  ([ADR-0020](docs/decisions/ADR-0020-set-url.md)).
+- **The `workspace-move` skill** pulls the config repo and replays waiting
+  changes before new moves, offers to push afterwards so the other machines get
+  them, and uses `config set-url` after a rename on a host. Plugin version
+  0.4.0.
 
 ## 0.3.0
 

@@ -96,6 +96,7 @@ Then ask Claude to move a repo, or run `/workspace:workspace-move`.
 | `workspace config path` | Print config directory path |
 | `workspace config add <url>` | Add a repo; the path comes from `--path`, a matching clone already on disk, or `external-code/<name>` with `--mode` |
 | `workspace config remove <path>` | Remove a repo from config (files on disk are kept) |
+| `workspace config set-url <path> <url>` | Give a repo a new URL, in config and in its clone, and record it so your other machines follow ([ADR-0020](docs/decisions/ADR-0020-set-url.md)) |
 | `workspace scan` | List git repos in the workspace that config doesn't list |
 | `workspace move <from> <to>` | Move a folder safely: never overwrites, copies between disks, or deletes; refuses until `--force` when something remembers the old path; logs every move ([ADR-0012](docs/decisions/ADR-0012-workspace-move.md)) |
 | `workspace migrate` | Replay moves made on your other machines, in order, from `migrations.jsonl` in the config repo ([ADR-0019](docs/decisions/ADR-0019-move-migrations.md)) |
