@@ -93,12 +93,14 @@ nothing.
 
 Each move appends one line to `$XDG_STATE_HOME/workspace-manager/moves.jsonl`
 (default `~/.local/state/workspace-manager/moves.jsonl`). The line holds:
-- the time
+- when it happened, as `created_at`
 - the machine name
 - the workspace root
 - `path_from` and `path_to`, and the same as absolute paths in `path_from_abs`
   and `path_to_abs`
 - what the check found
+- the migration it recorded or replayed, if any
+  ([ADR-0019](ADR-0019-move-migrations.md))
 
 **A move is reversed by moving it back,** which is itself logged. The log lives
 in the state folder, not the config folder, because the config folder can be a

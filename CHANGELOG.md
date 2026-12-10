@@ -4,6 +4,28 @@ Before 1.0.0, commands, flags, exit codes, config and `--json` output may change
 between minor versions. Each change that breaks something is listed here, with
 how to move over.
 
+## Unreleased
+
+### Breaking changes
+
+- **The move record's `time` is now `created_at`,** in the move log and
+  `workspace move --json`. Records also gain `migration`.
+
+### New
+
+- **Moves reach your other machines.** When the config directory is a git
+  repo, `workspace move` records each move in its `migrations.jsonl` and prints
+  the commands to push it. On another machine, after pulling,
+  `workspace migrate` replays the moves it hasn't handled, in order, checking
+  the disk for each: it moves what's still at the old path, records what's
+  already moved or was never there, and stops at a conflict or at a move with
+  findings. Handled moves are listed in `config.local.json` as
+  `applied_migrations`. `init` and `pull` say when moves are waiting
+  ([ADR-0019](docs/decisions/ADR-0019-move-migrations.md)).
+- **The `workspace-move` skill** pulls the config repo and replays waiting moves
+  before new ones, and offers to push afterwards so the other machines get
+  them. Plugin version 0.3.0.
+
 ## 0.3.0
 
 The first release installed as a command, with config kept outside the repo,

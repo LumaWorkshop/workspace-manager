@@ -198,5 +198,78 @@ class TestEndToEnd(unittest.TestCase):
             self.assertEqual((code, out), (2, ""))
 
 
+    def test_a_move_reaches_another_machine(self):
+        """Two machines share a config repo: a move on one is replayed on the other (ADR-0019)."""
+        config_remote = self.tmp / "remotes/config.git"
+        self.git("init", "-q", "--bare", str(config_remote))
+
+        def machine(name):
+            home = self.tmp / name
+            env = {**self.env, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+                   "XDG_STATE_HOME": str(home / ".local/state")}
+            return home, env, home / ".config/workspace-manager"
+
+        def run(env, *args):
+            result = subprocess.run([self.exe, *args], env=env, capture_output=True, text=True)
+            return result.returncode, result.stdout, result.stderr
+
+        def git_in(env, path, *args):
+            return subprocess.run(["git", "-C", str(path), *args], env=env, check=True, capture_output=True, text=True)
+
+        home_a, env_a, cfg_a = machine("machine-a")
+        home_b, env_b, cfg_b = machine("machine-b")
+
+        # Machine A writes the shared config and pushes it
+        subprocess.run(["git", "clone", "-q", str(config_remote), str(cfg_a)], env=env_a, check=True, capture_output=True)
+        (cfg_a / "config.json").write_text(json.dumps({
+            "workspace_root": "~/Workspace",
+            "repos": [{"url": self.url("app"), "path": "code/personal/app"}],
+        }))
+        (cfg_a / ".gitignore").write_text("config.local.json\n")
+        (cfg_a / "config.local.json").write_text('{"machine": "a"}')
+        git_in(env_a, cfg_a, "add", "-A")
+        git_in(env_a, cfg_a, "commit", "-qm", "config")
+        git_in(env_a, cfg_a, "push", "-q", "origin", "HEAD")
+
+        # Machine B clones it and sets up, so it has the repo at the old path
+        subprocess.run(["git", "clone", "-q", str(config_remote), str(cfg_b)], env=env_b, check=True, capture_output=True)
+        (cfg_b / "config.local.json").write_text('{"machine": "b"}')
+        self.assertEqual(run(env_a, "init")[0], 0)
+        self.assertEqual(run(env_b, "init")[0], 0)
+        self.assertTrue((home_b / "Workspace/code/personal/app/.git").is_dir())
+
+        with self.subTest("a move on machine A is recorded and pushed"):
+            code, _, err = run(env_a, "move", "code/personal/app", "code/org-2/app")
+            self.assertEqual(code, 0, err)
+            self.assertIn("Your other machines replay it once the config repo is pushed:", err)
+            [migration] = [json.loads(l) for l in (cfg_a / "migrations.jsonl").read_text().splitlines()]
+            self.assertEqual((migration["path_from"], migration["machine"]), ("code/personal/app", "a"))
+            git_in(env_a, cfg_a, "add", "-A")
+            git_in(env_a, cfg_a, "commit", "-qm", "Move app")
+            git_in(env_a, cfg_a, "push", "-q", "origin", "HEAD")
+
+        git_in(env_b, cfg_b, "pull", "-q")
+        with self.subTest("machine B is told a move is waiting, and sees it in a dry run"):
+            self.assertIn("1 move from other machines is waiting", run(env_b, "pull")[2])
+            code, out, _ = run(env_b, "migrate", "--dry-run", "--json")
+            self.assertEqual([m["state"] for m in json.loads(out)["migrations"]], ["pending"])
+            self.assertTrue((home_b / "Workspace/code/personal/app").is_dir())
+
+        with self.subTest("machine B replays it, and matches the config"):
+            code, _, err = run(env_b, "migrate")
+            self.assertEqual(code, 0, err)
+            self.assertTrue((home_b / "Workspace/code/org-2/app/.git").is_dir())
+            self.assertFalse((home_b / "Workspace/code/personal/app").exists())
+            self.assertEqual(run(env_b, "validate")[0], 0)
+            local = json.loads((cfg_b / "config.local.json").read_text())
+            self.assertEqual(local, {"machine": "b", "applied_migrations": [migration["id"]]})
+
+        with self.subTest("replaying again changes nothing, and adds no migration"):
+            code, _, err = run(env_b, "migrate")
+            self.assertEqual(code, 0)
+            self.assertIn("caught up", err)
+            self.assertEqual(len((cfg_b / "migrations.jsonl").read_text().splitlines()), 1)
+            self.assertEqual(git_in(env_b, cfg_b, "status", "--porcelain").stdout, "")
+
 if __name__ == "__main__":
     unittest.main()

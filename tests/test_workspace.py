@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1498,6 +1499,7 @@ class ConfigFileTestCase(SafeTestCase):
         self.write({"workspace_root": str(self.root), "repos": []})
         self.patches = [patch.object(ws, "CONFIG_DIR", self.config_dir),
                         patch.object(ws, "CONFIG_FILE", self.config_file),
+                        patch.object(ws, "LOCAL_CONFIG_FILE", self.config_dir / "config.local.json"),
                         patch.dict(os.environ, {"WORKSPACE_MACHINE": "m"})]
         for p in self.patches:
             p.start()
@@ -2201,8 +2203,8 @@ class TestMove(ConfigFileTestCase):
         code, out, err = self.run_cli(["move", "scratch/a", "scratch/b", "--json"])
         self.assertEqual((code, err), (0, ""))
         record = json.loads(out)
-        self.assertEqual(set(record), {"time", "machine", "workspace_root", "path_from", "path_to",
-                                       "path_from_abs", "path_to_abs",
+        self.assertEqual(set(record), {"created_at", "machine", "workspace_root", "path_from", "path_to",
+                                       "path_from_abs", "path_to_abs", "migration",
                                        "dry_run", "findings", "forced", "config", "remotes"})
         self.assertEqual(record, self.log()[0])
 
@@ -2289,3 +2291,168 @@ class TestMoveMarkers(TestMove):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMigrations(TestMove):
+    """Moves shared between machines through the config repo (ADR-0019)."""
+
+    def setUp(self):
+        super().setUp()
+        (self.config_dir / ".git").mkdir()
+
+    def migrations(self):
+        path = self.config_dir / "migrations.jsonl"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def local(self):
+        path = self.config_dir / "config.local.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def from_elsewhere(self, *moves):
+        """Write migrations as another machine would have, in order."""
+        lines = []
+        for i, (a, b) in enumerate(moves):
+            lines.append(json.dumps({"id": f"0190000{i}-0000-7000-8000-000000000000", "created_at": "2026-01-01T00:00:00Z",
+                                     "machine": "elsewhere", "path_from": a, "path_to": b}))
+        (self.config_dir / "migrations.jsonl").write_text("\n".join(lines) + "\n")
+
+    def test_a_move_is_recorded_for_the_other_machines(self):
+        self.make("scratch/a")
+        code, out, err = self.run_cli(["move", "scratch/a", "scratch/b", "--json"])
+        self.assertEqual(code, 0)
+        [m] = self.migrations()
+        self.assertEqual((m["path_from"], m["path_to"], m["machine"]), ("scratch/a", "scratch/b", "m"))
+        self.assertEqual(uuid.UUID(m["id"]).version, 7)
+        self.assertTrue(m["created_at"].endswith("Z"))
+        self.assertEqual(json.loads(out)["migration"], m["id"])
+        self.assertEqual(self.local()["applied_migrations"], [m["id"]])
+
+    def test_the_report_says_how_to_share_it(self):
+        self.make("scratch/a")
+        _, _, err = self.run_cli(["move", "scratch/a", "scratch/b"])
+        self.assertIn("Your other machines replay it once the config repo is pushed:", err)
+        self.assertIn(" push\n", err)
+
+    def test_gitattributes_gets_the_union_rule_once(self):
+        (self.config_dir / ".gitattributes").write_text("*.md text")
+        for a, b in (("scratch/a", "scratch/b"), ("scratch/c", "scratch/d")):
+            self.make(a)
+            self.run_cli(["move", a, b])
+        self.assertEqual((self.config_dir / ".gitattributes").read_text(), "*.md text\nmigrations.jsonl merge=union\n")
+        self.assertEqual(len(self.migrations()), 2)
+
+    def test_nothing_is_recorded_without_a_config_repo_or_on_a_dry_run(self):
+        self.make("scratch/a")
+        self.run_cli(["move", "scratch/a", "scratch/b", "--dry-run"])
+        self.assertEqual(self.migrations(), [])
+        (self.config_dir / ".git").rmdir()
+        self.run_cli(["move", "scratch/a", "scratch/b"])
+        self.assertEqual(self.migrations(), [])
+
+    def test_migrate_replays_a_move_from_another_machine(self):
+        self.from_elsewhere(("scratch/a", "scratch/b"))
+        self.make("scratch/a", [("notes.md", "hi")])
+        code, _, _ = self.run_cli(["migrate"])
+        self.assertEqual(code, 0)
+        self.assertEqual((self.root / "scratch/b/notes.md").read_text(), "hi")
+        self.assertEqual(len(self.migrations()), 1)
+        self.assertEqual(self.local()["applied_migrations"], [self.migrations()[0]["id"]])
+        self.assertEqual(self.log()[0]["migration"], self.migrations()[0]["id"])
+
+    def test_migrate_is_idempotent(self):
+        self.from_elsewhere(("scratch/a", "scratch/b"))
+        self.make("scratch/a")
+        self.run_cli(["migrate"])
+        code, _, err = self.run_cli(["migrate"])
+        self.assertEqual(code, 0)
+        self.assertIn("caught up", err)
+        self.assertTrue((self.root / "scratch/b").exists())
+        (self.config_dir / "config.local.json").unlink()  # a lost list only means a re-check
+        code, _, _ = self.run_cli(["migrate"])
+        self.assertEqual(code, 0)
+        self.assertTrue((self.root / "scratch/b").exists())
+        self.assertEqual(len(self.log()), 1)
+
+    def test_done_and_not_here_are_recorded_without_moving(self):
+        self.from_elsewhere(("scratch/a", "scratch/b"), ("scratch/x", "scratch/y"))
+        self.make("scratch/b")
+        code, _, _ = self.run_cli(["migrate"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.local()["applied_migrations"]), 2)
+        self.assertEqual(self.log(), [])
+
+    def test_chained_moves_replay_in_order(self):
+        self.from_elsewhere(("scratch/a", "scratch/b"), ("scratch/b", "scratch/c"))
+        self.make("scratch/a")
+        _, out, _ = self.run_cli(["migrate", "--dry-run", "--json"])
+        self.assertEqual([m["state"] for m in json.loads(out)["migrations"]], ["pending", "pending"])
+        self.assertEqual(self.run_cli(["migrate"])[0], 0)
+        self.assertTrue((self.root / "scratch/c").exists())
+        self.assertFalse((self.root / "scratch/a").exists() or (self.root / "scratch/b").exists())
+
+    def test_a_dry_run_changes_nothing(self):
+        self.from_elsewhere(("scratch/a", "scratch/b"))
+        self.make("scratch/a")
+        code, _, err = self.run_cli(["migrate", "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertIn("scratch/a -> scratch/b", err)
+        self.assertTrue((self.root / "scratch/a").exists())
+        self.assertEqual(self.local(), {})
+
+    def test_a_conflict_stops_the_replay(self):
+        self.from_elsewhere(("scratch/a", "scratch/b"), ("scratch/c", "scratch/d"))
+        self.make("scratch/a")
+        self.make("scratch/b")
+        self.make("scratch/c")
+        code, out, err = self.run_cli(["migrate"])
+        self.assertEqual((code, out), (ws.EXIT_FAILED, ""))
+        self.assertIn("both exist", err)
+        self.assertTrue((self.root / "scratch/c").exists())
+        self.assertEqual(self.local(), {})
+
+    def test_findings_stop_the_replay_and_the_printed_command_resumes_it(self):
+        self.from_elsewhere(("code/personal/app", "code/org-2/app"))
+        self.make("code/personal/app", [(".venv/pyvenv.cfg", "")])
+        code, _, err = self.run_cli(["migrate"])
+        self.assertEqual(code, ws.EXIT_FAILED)
+        self.assertIn("  workspace move code/personal/app code/org-2/app --force\n", err)
+        self.assertEqual(self.run_cli(["move", "code/personal/app", "code/org-2/app", "--force"])[0], 0)
+        self.assertEqual(len(self.migrations()), 1)  # replayed, not recorded again
+        self.assertIn("caught up", self.run_cli(["migrate"])[2])
+
+    def test_a_replay_into_external_code_sets_its_remotes(self):
+        self.write({"workspace_root": str(self.root),
+                    "repos": [{"url": "https://x/them/lib.git", "path": "external-code/lib", "mode": "read"}]})
+        self.from_elsewhere(("code/third-party/lib", "external-code/lib"))
+        (self.make("code/third-party/lib") / ".git").mkdir()
+        git = FakeGit({str(self.root / "external-code/lib"): {"origin": {"fetch": "https://x/them/lib.git", "push": None}}})
+        with patch("subprocess.run", side_effect=git), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            ws.main(["migrate"])
+        self.assertEqual(git.remotes[str(self.root / "external-code/lib")]["origin"]["push"], ws.PUSH_DISABLED)
+
+    def test_pull_and_init_mention_waiting_moves(self):
+        self.from_elsewhere(("scratch/a", "scratch/b"))
+        self.make("scratch/a")
+        _, _, err = self.run_cli(["pull"])
+        self.assertIn("1 move from other machines is waiting. See them with:\n  workspace migrate --dry-run", err)
+
+    def test_mark_handled_keeps_other_settings(self):
+        (self.config_dir / "config.local.json").write_text('{"machine": "here", "other": 1}')
+        with patch.object(ws, "LOCAL_CONFIG_FILE", self.config_dir / "config.local.json"):
+            ws.mark_handled(["x", "y"])
+            ws.mark_handled(["y", "z"])
+        self.assertEqual(self.local(), {"machine": "here", "other": 1, "applied_migrations": ["x", "y", "z"]})
+
+    def test_an_unreadable_migrations_file_is_refused(self):
+        (self.config_dir / "migrations.jsonl").write_text('{"id": "1", "path_from": "a"}\n')
+        code, out, err = self.run_cli(["migrate"])
+        self.assertEqual((code, out), (ws.EXIT_CANNOT_RUN, ""))
+        self.assertIn("line 1", err)
+
+    def test_ids_are_uuidv7_in_time_order(self):
+        with patch.object(ws.time, "time_ns", return_value=1_000_000_000_000_000):
+            first = ws.new_migration_id()
+        with patch.object(ws.time, "time_ns", return_value=2_000_000_000_000_000):
+            second = ws.new_migration_id()
+        self.assertEqual((uuid.UUID(first).version, uuid.UUID(first).variant), (7, uuid.RFC_4122))
+        self.assertLess(first, second)

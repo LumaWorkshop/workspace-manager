@@ -5,8 +5,11 @@ import copy
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+import time
+import uuid
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -471,10 +474,15 @@ def get_machine_name(config):
     """
     if os.environ.get("WORKSPACE_MACHINE"):
         return os.environ["WORKSPACE_MACHINE"]
+    return read_local_config().get("machine") or None
+
+
+def read_local_config():
+    """This machine's config.local.json, or {} when there isn't one."""
     if not LOCAL_CONFIG_FILE.exists():
-        return None
+        return {}
     try:
-        local = json.loads(LOCAL_CONFIG_FILE.read_text())
+        return json.loads(LOCAL_CONFIG_FILE.read_text())
     except json.JSONDecodeError as e:
         refuse(
             f"{LOCAL_CONFIG_FILE.name} isn't valid JSON",
@@ -483,7 +491,102 @@ def get_machine_name(config):
             "workspace config path",
             code=EXIT_CANNOT_RUN,
         )
-    return local.get("machine") or None
+
+
+def write_local_config(local):
+    """Write config.local.json back as 2-space JSON, keeping every other setting."""
+    target = LOCAL_CONFIG_FILE.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(local, indent=2, ensure_ascii=False) + "\n")
+    os.replace(tmp, target)
+
+
+# Moves shared between machines through the config repo (ADR-0019)
+
+def migrations_file():
+    return CONFIG_DIR / "migrations.jsonl"
+
+
+def config_is_repo():
+    return (CONFIG_DIR / ".git").exists()
+
+
+def new_migration_id():
+    """A UUIDv7: unique, and sortable by the time it was made."""
+    ms = time.time_ns() // 1_000_000
+    rand = int.from_bytes(os.urandom(10), "big")
+    value = (ms & (2**48 - 1)) << 80 | 0x7 << 76 | (rand >> 68 & 0xFFF) << 64 | 0b10 << 62 | rand & (2**62 - 1)
+    return str(uuid.UUID(int=value))
+
+
+def read_migrations():
+    """Every migration in the config repo, in the order the moves were made."""
+    path = migrations_file()
+    if not path.exists():
+        return []
+    migrations = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            migration = json.loads(line)
+            if not all(isinstance(migration.get(k), str) for k in ("id", "path_from", "path_to")):
+                raise ValueError("needs id, path_from and path_to")
+        except ValueError as e:
+            refuse(
+                f"{path.name} has a line it can't read",
+                [f"line {number} of {path}: {e}"],
+                "Fix that line, which git can show the history of, then try again.",
+                code=EXIT_CANNOT_RUN,
+            )
+        migrations.append(migration)
+    return sorted(migrations, key=lambda m: m["id"])
+
+
+def handled_migrations():
+    return set(read_local_config().get("applied_migrations", []))
+
+
+def mark_handled(ids):
+    """Record migrations this machine has handled in its config.local.json."""
+    local = read_local_config()
+    applied = local.setdefault("applied_migrations", [])
+    applied += [i for i in ids if i not in applied]
+    write_local_config(local)
+
+
+def pending_migrations():
+    handled = handled_migrations()
+    return [m for m in read_migrations() if m["id"] not in handled]
+
+
+def record_migration(path_from, path_to, machine):
+    """Append a move to migrations.jsonl, so other machines can replay it."""
+    migration = {
+        "id": new_migration_id(),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "machine": machine,
+        "path_from": path_from,
+        "path_to": path_to,
+    }
+    with open(migrations_file(), "a") as f:
+        f.write(json.dumps(migration) + "\n")
+    attributes = CONFIG_DIR / ".gitattributes"
+    rule = "migrations.jsonl merge=union"
+    existing = attributes.read_text() if attributes.exists() else ""
+    if rule not in existing.splitlines():
+        attributes.write_text(existing + ("" if existing.endswith("\n") or not existing else "\n") + rule + "\n")
+    return migration
+
+
+def say_pending_migrations():
+    """Point out moves from other machines that this one hasn't replayed yet."""
+    pending = pending_migrations()
+    if pending:
+        say()
+        say(f"{count(len(pending), 'move')} from other machines {'is' if len(pending) == 1 else 'are'} waiting. See them with:")
+        say("  workspace migrate --dry-run")
 
 
 def get_machine_config(config):
@@ -592,8 +695,10 @@ def cmd_init(args):
     say()
     if failed:
         say(f"Done, but {count(failed, 'repo')} failed to clone.")
+        say_pending_migrations()
         sys.exit(EXIT_FAILED)
     say("Done.")
+    say_pending_migrations()
 
 
 def clone_repos(config, workspace_root, skip_dirs, machine_config, dry_run):
@@ -1228,7 +1333,7 @@ def cmd_move(args):
     check_config(new_config)
     findings = find_move_problems(source, workspace_root, dest)
     record = {
-        "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "machine": get_machine_name(config),
         "workspace_root": str(workspace_root),
         "path_from": source_rel,
@@ -1240,7 +1345,10 @@ def cmd_move(args):
         "forced": bool(args.force and findings),
         "config": config_moves,
         "remotes": [],
+        "migration": None,
     }
+    replaying = next((m for m in pending_migrations()
+                      if m["path_from"] == source_rel and m["path_to"] == dest_rel), None)
     move_command = f"workspace move {source_rel} {dest_rel}" + (" --force" if findings else "")
 
     def finding_lines():
@@ -1288,20 +1396,36 @@ def cmd_move(args):
     if config_moves:
         write_config(new_config)
 
+    # Remotes follow the repo's new section. On a replay, config already has the
+    # new path, so this looks at config, not at what this move changed in it.
     remotes_ok = True
-    for move in config_moves:
-        moved = workspace_root / move["path_to"]
-        if not moved.exists():
+    for section, repo in configured_repos(new_config):
+        moved = workspace_root / repo["path"]
+        if not inside(moved, dest) or not moved.exists():
             continue
-        if move["section_to"] == "external-code":
-            repo = next(r for _, r in configured_repos(new_config) if r["path"] == move["path_to"])
+        old_path = source_rel + repo["path"][len(dest_rel):]
+        if section == "external-code":
             changes, ok = ensure_external(repo, moved)
-        elif move["section_from"] == "external-code":
+        elif old_path.startswith("external-code/"):
             changes, ok = restore_push(moved)
         else:
             continue
-        record["remotes"] += [f"{move['path_to']}: {what}" for what in changes]
+        record["remotes"] += [f"{repo['path']}: {what}" for what in changes]
         remotes_ok = remotes_ok and ok
+
+    # Share the move with other machines, or record that this one replayed it (ADR-0019)
+    shared_ok = True
+    try:
+        if replaying:
+            mark_handled([replaying["id"]])
+            record["migration"] = replaying["id"]
+        elif config_is_repo():
+            migration = record_migration(source_rel, dest_rel, record["machine"])
+            mark_handled([migration["id"]])
+            record["migration"] = migration["id"]
+    except OSError as e:
+        shared_ok = False
+        say(f"Error: couldn't record the move in {migrations_file()}: {e}")
 
     logged = True
     try:
@@ -1326,12 +1450,114 @@ def cmd_move(args):
             say(f"  accepted  {line}")
         if logged:
             say(f"  logged    {MOVE_LOG}")
+        if replaying:
+            say(f"  replayed  {replaying['id']}, moved on {replaying.get('machine') or 'another machine'}")
+        elif record["migration"]:
+            say(f"  shared    {record['migration']} in {migrations_file()}")
         say(f"  note      {OTHER_TOOLS_NOTE}")
         say()
         say("Undo it with:")
         say(f"  workspace move {dest_rel} {source_rel}" + (" --force" if findings else ""))
-    if not (logged and remotes_ok):
+        if record["migration"] and not replaying:
+            config_dir = shlex.quote(str(CONFIG_DIR))
+            say()
+            say("Your other machines replay it once the config repo is pushed:")
+            say(f"  git -C {config_dir} add -A")
+            say(f"  git -C {config_dir} commit -m {shlex.quote(f'Move {source_rel} to {dest_rel}')}")
+            say(f"  git -C {config_dir} push")
+    if not (logged and remotes_ok and shared_ok):
         sys.exit(EXIT_FAILED)
+
+
+def migration_states(migrations, workspace_root):
+    """Each migration's state on this disk, as if the earlier ones had been replayed."""
+    replayed = []  # (path_from, path_to) of earlier migrations, treated as done
+
+    def exists(rel):
+        for path_from, path_to in reversed(replayed):
+            if rel == path_to or rel.startswith(path_to + "/"):
+                rel = path_from + rel[len(path_to):]
+            elif rel == path_from or rel.startswith(path_from + "/"):
+                return False
+        return (workspace_root / rel).exists() or (workspace_root / rel).is_symlink()
+
+    states = []
+    for m in migrations:
+        here, there = exists(m["path_from"]), exists(m["path_to"])
+        state = {(True, False): "pending", (False, True): "done",
+                 (False, False): "not-here", (True, True): "conflict"}[(here, there)]
+        if state == "pending":
+            replayed.append((m["path_from"], m["path_to"]))
+        states.append(state)
+    return states
+
+
+def cmd_migrate(args):
+    """Replay moves made on other machines, in order, through workspace move (ADR-0019)."""
+    config = load_config()
+    workspace_root = Path(os.path.normpath(get_workspace_root(config)))
+    pending = pending_migrations()
+    results = []
+
+    if args.dry_run:
+        for m, state in zip(pending, migration_states(pending, workspace_root)):
+            entry = {**m, "state": state}
+            source = workspace_root / m["path_from"]
+            if state == "pending" and source.exists():
+                entry["findings"] = find_move_problems(source, workspace_root, workspace_root / m["path_to"])
+            results.append(entry)
+        if args.json:
+            print(json.dumps({"migrations": results}, indent=2))
+            return
+        if not results:
+            say("This machine is caught up: no moves from other machines are waiting")
+            return
+        say("Would replay")
+        words = {"pending": "move", "done": "already done", "not-here": "doesn't apply here",
+                 "conflict": "conflict: both exist"}
+        for entry in results:
+            findings = entry.get("findings")
+            note = f" ({count(len(findings), 'finding')})" if findings else ""
+            say(f"  {words[entry['state']]:20} {entry['path_from']} -> {entry['path_to']}{note}")
+        say()
+        say("Replay them with:")
+        say("  workspace migrate")
+        return
+
+    for m in pending:
+        state = migration_states([m], workspace_root)[0]
+        source, dest = workspace_root / m["path_from"], workspace_root / m["path_to"]
+        if state in ("done", "not-here"):
+            mark_handled([m["id"]])
+            results.append({**m, "state": state})
+            say(f"  {'already done' if state == 'done' else 'not here':12} {m['path_from']} -> {m['path_to']}")
+            continue
+        if state == "conflict":
+            refuse(
+                f"Can't replay the move of {m['path_from']} to {m['path_to']}",
+                [f"both exist on this machine, and workspace move never merges folders",
+                 f"later moves wait, because they may depend on this one"],
+                "Move one of them aside with workspace move, then run workspace migrate again.",
+            )
+        findings = find_move_problems(source, workspace_root, dest)
+        if findings:
+            refuse(
+                f"Replaying the move of {m['path_from']} would break things that remember its path",
+                [f"{f['kind']:14} {f['path']}: {f['detail']}" for f in findings[:MOVE_REPORT_LIMIT]]
+                + ["later moves wait, because they may depend on this one"],
+                "See them with workspace move --dry-run, then replay it, accepting them, with",
+                f"workspace move {m['path_from']} {m['path_to']} --force",
+            )
+        cmd_move(argparse.Namespace(source=m["path_from"], dest=m["path_to"], dry_run=False, force=False, json=False))
+        results.append({**m, "state": "moved"})
+        say()
+
+    if args.json:
+        print(json.dumps({"migrations": results}, indent=2))
+    elif not pending:
+        say("This machine is caught up: no moves from other machines are waiting")
+    else:
+        say(f"Caught up: {count(len(pending), 'move')} handled")
 
 
 def cmd_pull(args):
@@ -1397,6 +1623,7 @@ def cmd_pull(args):
 
     say()
     say(f"Pulled {count(pulled, 'repo')}" + (f", {errors} failed." if errors else "."))
+    say_pending_migrations()
 
     if errors:
         sys.exit(EXIT_FAILED)
@@ -1580,6 +1807,7 @@ CONFIGURATION
 
 REORGANIZE
   move                Move a folder in the workspace, safely
+  migrate             Replay moves made on your other machines
 
 GETTING STARTED
   init                Create the directory tree and clone repos
@@ -1810,11 +2038,45 @@ NOTES
   external-code/ get remotes for their mode; repos leaving it can push again.
   Logs every move in ~/.local/state/workspace-manager/moves.jsonl. To undo a
   move, move it back.
+  When the config directory is a git repo, also records the move in its
+  migrations.jsonl, so your other machines can replay it with workspace
+  migrate once you push. A move that matches a migration from another machine
+  replays it instead.
 
 EXIT CODES
   0 moved, or a dry run
   1 refused: findings without --force, the destination exists, or another disk
   2 bad usage, a path outside the workspace, or no usable config
+""",
+    "migrate": """\
+Replay moves made on your other machines, in order.
+
+USAGE
+  workspace migrate [--dry-run] [--json]
+
+FLAGS
+  -n, --dry-run       Show what's waiting and what each move would do
+  --json              Print the migrations and their state as JSON
+  -h, --help          Show this
+
+EXAMPLES
+  $ workspace migrate --dry-run
+  $ workspace migrate
+
+NOTES
+  Moves made with workspace move are recorded in migrations.jsonl in the
+  config repo. After pulling it, this replays the ones this machine hasn't
+  handled, checking the disk for each: it moves what's still at the old path,
+  records what's already moved or was never here, and stops at a conflict.
+  Each move is a workspace move, with its checks. One with findings stops the
+  replay and prints the command to run it with --force. Later moves wait,
+  because they may depend on it.
+  Handled migrations are listed in config.local.json as applied_migrations.
+
+EXIT CODES
+  0 caught up, or a dry run
+  1 stopped: a conflict, or a move with findings
+  2 bad usage, an unreadable migrations.jsonl, or no usable config
 """,
     "help": """\
 Show help for workspace or one of its commands.
@@ -1843,6 +2105,7 @@ USAGE = {
     "validate": "workspace validate [--json]",
     "scan": "workspace scan [--json]",
     "move": "workspace move <from> <to> [--dry-run] [--force] [--json]",
+    "migrate": "workspace migrate [--dry-run] [--json]",
     "help": "workspace help [<command>]",
 }
 
@@ -1921,6 +2184,10 @@ def build_parser():
     move_parser.add_argument("--force", action="store_true")
     move_parser.add_argument("--json", action="store_true")
 
+    migrate_parser = add("migrate")
+    migrate_parser.add_argument("-n", "--dry-run", action="store_true")
+    migrate_parser.add_argument("--json", action="store_true")
+
     help_parser = add("help")
     help_parser.add_argument(
         "topic",
@@ -1954,6 +2221,8 @@ def main(argv=None):
         cmd_scan(args)
     elif args.command == "move":
         cmd_move(args)
+    elif args.command == "migrate":
+        cmd_migrate(args)
 
 
 if __name__ == "__main__":

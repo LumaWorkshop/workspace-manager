@@ -30,6 +30,12 @@ These come first, and no step below overrides them.
 
 ## 1. Plan the moves
 
+- **Catch up with the other machines first.** If the config directory is a git
+  repo (`workspace status --json` gives its path as `config_repo`), offer to
+  pull it, then run `workspace migrate --dry-run`. Moves made on other machines
+  are replayed before new ones, with `workspace migrate`, so this machine's
+  folders match what config expects. Each replayed move gets the same checks
+  and repairs as any other (steps 2 to 4).
 - Get the old and new path of each move, relative to the workspace root
   (`workspace config path` and `workspace status` show where that is).
 - Moving a repo to another org folder doesn't move it on its host. If the
@@ -221,9 +227,12 @@ remind them to update it wherever they manage it. Never set one up.
 
 ## 7. Finish
 
-- If the config directory is a git repo (`workspace status --json` gives its
-  path as `config_repo`), show the diff, then ask before committing and pushing
-  it.
+- **Share the moves with the other machines.** If the config directory is a
+  git repo, each move added a line to its `migrations.jsonl`. Show the person
+  the changes, including those lines, and explain that their other machines
+  replay the moves with `workspace migrate` only once the repo is pushed. Then
+  ask before committing and pushing. `workspace move` prints the exact
+  commands.
 - Summarize: what moved, each repair and its check, what's left for the person
   (such as deleting an old agent folder once they've checked the copy), and the
   undo commands.
